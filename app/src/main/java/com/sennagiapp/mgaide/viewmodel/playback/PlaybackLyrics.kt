@@ -24,6 +24,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** `MediaMetadataRetriever.METADATA_KEY_LYRICS`（@hide，AOSP 固定值 5）。 */
+private const val EMBEDDED_LYRICS_METADATA_KEY = 5
+
 internal class PlaybackLyrics(
     private val app: Application,
     private val scope: CoroutineScope,
@@ -107,11 +110,21 @@ internal class PlaybackLyrics(
         _lyricsOwnerKey.value = ownerKey
 
         val url = song?.lyrics
-        if (url.isNullOrBlank()) return
+        val audioUri = song?.url
+        if (url.isNullOrBlank() && audioUri.isNullOrBlank()) return
 
         loadLyricsJob = scope.launch(Dispatchers.IO) {
             try {
-                val content = readLocalLyricText(url)
+                // 读取顺序：同名 .lrc 伴生文件 → 音频内嵌歌词（ID3 USLT / FLAC LYRICS / MP4 ©lyr）。
+                // 本地播放器多数文件没有伴生 .lrc，内嵌歌词是唯一来源。
+                var content = readLocalLyricText(url)
+                if (content.isBlank() && !audioUri.isNullOrBlank()) {
+                    content = readEmbeddedLyrics(audioUri)
+                    android.util.Log.i(
+                        "MgaideTune",
+                        "readEmbeddedLyrics: ${song?.title} -> ${if (content.isBlank()) "无内嵌歌词" else "${content.length} 字符"}"
+                    )
+                }
                 if (content.isNotBlank() && isActive) {
                     // 传歌曲上下文：过滤「和歌名有关的行」与「裸歌手名」必须靠它
                     // （2026-12-12 用户「和歌手名有关的（但是没括号和冒号）你没能过滤掉」）。
@@ -147,6 +160,29 @@ internal class PlaybackLyrics(
             }
         }.getOrDefault("")
     }
+
+    /**
+     * 读音频文件内嵌歌词（`MediaMetadataRetriever.METADATA_KEY_LYRICS`）。
+     *
+     * Android 的 retriever 对 ID3v2 `USLT`（MP3）、FLAC `LYRICS`、MP4 `©lyr` 三个最常见的内嵌歌词
+     * 字段都有映射；读出来通常已经是 LRC 格式（带 `[mm:ss.xx]` 时间轴），少数是纯文本。
+     * 纯文本交给 [com.sennagiapp.mgaide.utils.LrcParser] 会得到空列表，UI 自然显示「暂无歌词」。
+     * 失败一律返回空串（调用方按「没有歌词」处理），不抛异常。
+     */
+    private fun readEmbeddedLyrics(audioUri: String): String = runCatching {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            when {
+                audioUri.startsWith("content://") -> retriever.setDataSource(app, Uri.parse(audioUri))
+                audioUri.startsWith("file://") -> retriever.setDataSource(Uri.parse(audioUri).path.orEmpty())
+                else -> retriever.setDataSource(audioUri)
+            }
+            // METADATA_KEY_LYRICS 是 @hide 常量（值 5），公开 SDK 不可引用；按 AOSP 定义传字面值。
+            retriever.extractMetadata(EMBEDDED_LYRICS_METADATA_KEY)?.trim().orEmpty()
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrDefault("")
 
     // 与界面逐字歌词的 1s 提前量一致，保证车机与手机屏显示同一行
     private val carLyricsOffsetMs = 1000L

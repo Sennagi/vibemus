@@ -270,7 +270,7 @@ internal class MusicPlaybackController(
                     updateWidget()
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                android.util.Log.e("VibeMusPlay", "MediaController 连接失败", e)
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -933,9 +933,14 @@ internal class MusicPlaybackController(
         if (_currentPlaylist.value !== playlist) nextUpKeys.clear()
         _currentSong.value = libraryIndex.enrichMusicItemFromLibrary(item)
         _currentPlaylist.value = playlist
-        val player = mediaController ?: return
+        android.util.Log.i("VibeMusPlay", "playMusic: ${item.title} url=${item.url} controller=${mediaController != null} state=${mediaController?.playbackState}")
+        val player = mediaController ?: run {
+            android.util.Log.w("VibeMusPlay", "mediaController 为 null，播放被跳过（Session 尚未连上？）")
+            return
+        }
         scope.launch(Dispatchers.Default) {
             val cached = timeline.getOrBuildMediaItems(playlist)
+            android.util.Log.i("VibeMusPlay", "timeline built: ${cached.mediaItems.size} items, startIndex=${timeline.resolveStartIndex(cached, item, playlist)}")
             if (cached.mediaItems.isEmpty()) return@launch
 
             val startIndex = timeline.resolveStartIndex(cached, item, playlist)
