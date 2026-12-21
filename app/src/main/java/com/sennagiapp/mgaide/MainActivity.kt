@@ -49,7 +49,11 @@ class MainActivity : androidx.activity.ComponentActivity() {
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
         setContent {
-            val vm: com.sennagiapp.mgaide.viewmodel.MusicViewModel = viewModel()
+            // ⚠️ 必须用 Application 级共享实例，不能用 Compose 的 viewModel()：
+            // MgaideNavHost / 播放页 / 所有二级页都拿 MGAideApplication.sharedMusicViewModel，
+            // viewModel() 会另建一个 Activity 作用域的孤儿实例 —— controller 连到孤儿上，
+            // 真正被 UI 使用的共享实例 mediaController 永远为 null，点播放只会打「播放被跳过」。
+            val vm: com.sennagiapp.mgaide.viewmodel.MusicViewModel = com.sennagiapp.mgaide.MGAideApplication.sharedMusicViewModel
             LaunchedEffect(Unit) { vm.initializePlayer() }
 
             CompositionLocalProvider(

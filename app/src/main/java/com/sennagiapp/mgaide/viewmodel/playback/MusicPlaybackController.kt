@@ -237,7 +237,11 @@ internal class MusicPlaybackController(
     }
 
     fun initializePlayer() {
-        if (closed || mediaController != null || connecting != null) return
+        if (closed || mediaController != null || connecting != null) {
+            android.util.Log.w("VibeMusPlay", "initializePlayer skipped: closed=$closed hasController=${mediaController != null} connecting=${connecting != null}")
+            return
+        }
+        android.util.Log.w("VibeMusPlay", "initializePlayer: building MediaController...")
 
         val context = app
         val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
@@ -249,6 +253,7 @@ internal class MusicPlaybackController(
             connecting = null
             try {
                 mediaController = controllerFuture.get()
+                android.util.Log.w("VibeMusPlay", "MediaController connected: ${mediaController != null}")
                 // 2026-12-07 年度总结「不点查收不会播放」：播放器连上是异步的，
                 // 调用方（自动开播）需要知道什么时候才能真的 play()，否则只能盲等。
                 _mediaControllerReady.value = true
@@ -933,14 +938,14 @@ internal class MusicPlaybackController(
         if (_currentPlaylist.value !== playlist) nextUpKeys.clear()
         _currentSong.value = libraryIndex.enrichMusicItemFromLibrary(item)
         _currentPlaylist.value = playlist
-        android.util.Log.i("VibeMusPlay", "playMusic: ${item.title} url=${item.url} controller=${mediaController != null} state=${mediaController?.playbackState}")
+        android.util.Log.w("VibeMusPlay", "playMusic: ${item.title} url=${item.url} controller=${mediaController != null} state=${mediaController?.playbackState}")
         val player = mediaController ?: run {
             android.util.Log.w("VibeMusPlay", "mediaController 为 null，播放被跳过（Session 尚未连上？）")
             return
         }
         scope.launch(Dispatchers.Default) {
             val cached = timeline.getOrBuildMediaItems(playlist)
-            android.util.Log.i("VibeMusPlay", "timeline built: ${cached.mediaItems.size} items, startIndex=${timeline.resolveStartIndex(cached, item, playlist)}")
+            android.util.Log.w("VibeMusPlay", "timeline built: ${cached.mediaItems.size} items, startIndex=${timeline.resolveStartIndex(cached, item, playlist)}")
             if (cached.mediaItems.isEmpty()) return@launch
 
             val startIndex = timeline.resolveStartIndex(cached, item, playlist)
