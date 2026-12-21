@@ -963,12 +963,12 @@ fun rememberThemeStyleState(): androidx.compose.runtime.MutableState<AppThemeSty
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences(PrefsFiles.Settings, Context.MODE_PRIVATE) }
     val state = remember(prefs) {
-        mutableStateOf(AppThemeStyle.fromPersisted(prefs.getString(KeyThemeStyle, AppThemeStyle.MaoGuai.persistedValue)))
+        mutableStateOf(AppThemeStyle.fromPersisted(prefs.getString(KeyThemeStyle, AppThemeStyle.Miuix.persistedValue)))
     }
     DisposableEffect(prefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
             if (key == KeyThemeStyle) {
-                state.value = AppThemeStyle.fromPersisted(p.getString(KeyThemeStyle, AppThemeStyle.MaoGuai.persistedValue))
+                state.value = AppThemeStyle.fromPersisted(p.getString(KeyThemeStyle, AppThemeStyle.Miuix.persistedValue))
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -1160,7 +1160,7 @@ private const val KeySmallPlayerBar = "small_player_bar"
 
 fun resolveAppBackgroundArgb(context: Context): Int {
     val prefs = context.getSharedPreferences(PrefsFiles.Settings, Context.MODE_PRIVATE)
-    val style = AppThemeStyle.fromPersisted(prefs.getString(KeyThemeStyle, AppThemeStyle.MaoGuai.persistedValue))
+    val style = AppThemeStyle.fromPersisted(prefs.getString(KeyThemeStyle, AppThemeStyle.Miuix.persistedValue))
     val persistedMode = prefs.getString(KeyThemeMode, null)
     val mode =
         if (persistedMode == null && prefs.contains(KeyForceNightMode)) {

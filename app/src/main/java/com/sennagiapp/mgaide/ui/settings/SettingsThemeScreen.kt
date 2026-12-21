@@ -317,9 +317,9 @@ internal fun SettingsThemeScreen(onBack: () -> Unit) {
 
             items = listOf(
 
-                ThemeOption(tr("毛怪", ja = "MG", en = "MG", hk = "毛怪"), AppThemeStyle.MaoGuai),
-
                 ThemeOption("MIUIX", AppThemeStyle.Miuix),
+
+                ThemeOption(tr("毛怪", ja = "MG", en = "MG", hk = "毛怪"), AppThemeStyle.MaoGuai),
 
                 ThemeOption(tr("黑白", ja = "モノクロ", en = "Monochrome", hk = "黑白"), AppThemeStyle.BlackWhite),
 
