@@ -200,6 +200,12 @@ fun HomeScreen(
         enableBlur = true,
         hideBackButton = !isMineTab,
         titleCrossfadeKey = selectedTab,
+        // 曲库页：歌曲数放到折叠标题的副文本区（Miuide 顶栏 bottomContent 槽，随标题折叠上移）
+        topBarBottomContent = if (selectedTab == TAB_LIBRARY && displayedLibrary.isNotEmpty()) {
+            {
+                LibrarySongCountSubtitle(count = displayedLibrary.size)
+            }
+        } else null,
         bottomContentPadding = miniBottom + 72.dp + 12.dp,
         // 顶栏左侧导航槽：仅「我的」页放「新建歌单」（MGAide 的 navigationIcon 槽位，左上角）
         navigationIcon = if (isMineTab) {
@@ -421,16 +427,6 @@ private fun LazyListScope.libraryPageContent(
         }
         return
     }
-    if (viewMode == LibraryViewMode.List) {
-        item(key = "library_count") {
-            Text(
-                text = tr("%d 首歌曲", ja = "%d 曲", en = "%d songs", hk = "%d 首歌曲").format(songs.size),
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-            )
-        }
-    }
     librarySongItems(
         items = songs,
         currentKey = currentKey,
@@ -441,6 +437,17 @@ private fun LazyListScope.libraryPageContent(
         viewMode = viewMode,
         gridColumns = gridColumns,
         gridReflow = gridReflow,
+    )
+}
+
+/** 曲库折叠标题下的「N 首歌曲」副文本：与 miuix 大标题副文本同款（footnote1 / onSurfaceVariantSummary）。 */
+@Composable
+private fun LibrarySongCountSubtitle(count: Int) {
+    Text(
+        text = tr("%d 首歌曲", ja = "%d 曲", en = "%d songs", hk = "%d 首歌曲").format(count),
+        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.padding(start = 28.dp, bottom = 8.dp),
     )
 }
 
