@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -222,10 +224,10 @@ internal fun LibrarySongRow(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = com.sennagiapp.mgaide.ui.theme.MgaideIcons.MoreCircle,
+                        imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "More",
                         tint = MiuixTheme.colorScheme.onSurfaceContainerVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(22.dp).alpha(if (morePressed) 0.45f else 1f)
+                        modifier = Modifier.size(24.dp).alpha(if (morePressed) 0.45f else 1f)
                     )
                 }
             }
