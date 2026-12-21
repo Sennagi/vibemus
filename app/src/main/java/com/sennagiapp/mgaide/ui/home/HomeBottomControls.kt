@@ -9,17 +9,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.sennagiapp.mgaide.ui.components.MgBottomBar
 import com.sennagiapp.mgaide.ui.components.MgBottomBarItem
 import com.sennagiapp.mgaide.ui.components.MgLandscapeBottomBar
+import com.sennagiapp.mgaide.ui.components.miniplayer.MiniPlayerBarShadow
 import com.sennagiapp.mgaide.ui.components.solidGlassFallbackColor
-import com.sennagiapp.mgaide.ui.theme.LocalAdvancedMaterialEnabled
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.blur.BlurColors
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
@@ -66,15 +68,25 @@ internal fun BoxScope.HomeBottomNavigationBar(
         // 屏蔽后左右边距只由 22dp 决定，与 mini 播放器同源。
         consumeHorizontalInsets = false,
         trailingAction = {
-            // 高级材质关闭：不给采样源，GlassIconButton 内部退化为不透明填充色。
-            // fill 取全 App 统一的关闭态实色（solidGlassFallbackColor），与旁边底栏胶囊同色。
-            val advancedMaterial = LocalAdvancedMaterialEnabled.current
+            // 高级材质关闭 / 低版本（< API 33，无运行时着色器）：不给采样源，GlassIconButton 内部
+            // 退化为不透明填充色。fill 取全 App 统一的关闭态实色（solidGlassFallbackColor），
+            // 与旁边底栏胶囊同色。低版本上开关默认仍是开，所以门要用 glassCapsuleAvailable()
+            // 而不是只看开关（否则搜索钮是半透明玻璃色、底栏却是实色，两块分叉）。
+            //
+            // 2026-12-21 用户「搜索的话描边好像没有，阴影重过头了，要对齐 mini 播放器」：
+            // GlassIconButton 默认 shadow = GlassShadows.High（offset 4/80，≈27dp），比 mini / 底栏的
+            // Float 档重一大截。现在显式传 MiniPlayerBarShadow（= GlassShadows.Float，与 mini 同源），
+            // 描边传 mini 玻璃路径同款 GlassEdgeStrokes.MiddleDark / MiddleLight。
+            val glassAvailable = com.sennagiapp.mgaide.ui.components.glassCapsuleAvailable()
+            val isDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
             GlassIconButton(
                 onClick = onSearch,
-                backdrop = backdrop.takeIf { advancedMaterial },
+                backdrop = backdrop.takeIf { glassAvailable },
                 size = GlassNavigationBarDefaults.Height,
-                fill = if (advancedMaterial) GlassTopAppBarDefaults.buttonFill()
+                fill = if (glassAvailable) GlassTopAppBarDefaults.buttonFill()
                 else solidGlassFallbackColor(),
+                shadow = MiniPlayerBarShadow,
+                stroke = if (isDark) GlassEdgeStrokes.MiddleDark else GlassEdgeStrokes.MiddleLight,
             ) {
                 Icon(
                     imageVector = MgaideIcons.Search, contentDescription = tr("搜索", ja = "検索", en = "Search", hk = "搜尋"),
