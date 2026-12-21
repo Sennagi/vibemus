@@ -1268,6 +1268,10 @@ fun PlayerOverlayScreen(
     // 平板横屏左栏 pager：0 = 评论 / 1 = 歌词（评论在歌词左侧）。
     // 平板横屏不走 editPreviewPagerState（控件与歌词同屏可见，编辑面板不需要翻页）。
     val tabletLyricsPagerState = rememberPagerState(initialPage = 1, pageCount = { 2 })
+    // 评论负一屏的状态：一首歌一份（切歌重建），三处 pager 共用。
+    // 后续接 BV 号：根据 displaySong 的 bvId / wyyLink 填 hasBili / hasNetease 并拉取评论。
+    val commentsSongKey by viewModel.displaySong.collectAsState()
+    val commentsState = remember(commentsSongKey?.stableKey()) { PlayerCommentsState() }
 
 
 
@@ -1807,7 +1811,13 @@ fun PlayerOverlayScreen(
                                     .mouseWheelScroll(tabletLyricsPagerState)
                             ) { page ->
                                 if (page == 0) {
-                                    LocalNoCommentsPlaceholder(active = tabletLyricsPagerState.settledPage == 0)
+                                    LocalNoCommentsPlaceholder(
+                                        active = tabletLyricsPagerState.settledPage == 0,
+                                        viewModel = viewModel,
+                                        accentColor = playerAccent,
+                                        seekBarMode = seekBarMode,
+                                        commentsState = commentsState,
+                                    )
                                 } else {
                                     LyricsView(
                                         viewModel = viewModel,
@@ -1876,7 +1886,13 @@ fun PlayerOverlayScreen(
                                 // 就像向左滑动后右边出现歌词一样自然」——评论必须是 pager 的一页，
                                 // 靠横滑进出，而不是覆盖层。
                                 when (page) {
-                                    0 -> LocalNoCommentsPlaceholder(active = landscapePagerState.settledPage == 0)
+                                    0 -> LocalNoCommentsPlaceholder(
+                                        active = landscapePagerState.settledPage == 0,
+                                        viewModel = viewModel,
+                                        accentColor = playerAccent,
+                                        seekBarMode = seekBarMode,
+                                        commentsState = commentsState,
+                                    )
                                     1 -> PlayerControlsView(
                                         viewModel = viewModel,
                                         onShowPlaylist = { queueSheetOpen.value = true },
@@ -2075,7 +2091,14 @@ fun PlayerOverlayScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         when (page) {
                             // 负一屏：封面左侧，手指往右滑到这里看当前歌曲的两平台评论
-                            0 -> LocalNoCommentsPlaceholder(active = pagerState.settledPage == 0)
+                            0 -> LocalNoCommentsPlaceholder(
+                                active = pagerState.settledPage == 0,
+                                viewModel = viewModel,
+                                accentColor = playerAccent,
+                                seekBarMode = seekBarMode,
+                                commentsState = commentsState,
+                                artworkAnchor = PlayerSheetArtworkAnchor.COMMENTS_PAGE,
+                            )
                             1 -> PlayerControlsView(
                                 viewModel = viewModel,
                                 onShowPlaylist = { queueSheetOpen.value = true },
@@ -5747,11 +5770,35 @@ internal fun Modifier.fadeMarqueeEdges(
 private val EDIT_PREVIEW_SIDE_GAP = 20.dp
 
 /**
- * 本地播放器没有在线评论区：pager 第 0 页保留为空白占位（页序与原版一致，
- * 默认停在第 1 页控件页，用户向右滑到头只会看到一片底色，不会再发任何网络请求）。
+ * 评论负一屏（pager 第 0 页）：顶部控制区 + 评论列表 + 底部输入条。
+ *
+ * 2026-12-21 用户「把播放界面左侧的评论区 UI 完善一下，顶栏要保留，评论部分从 MGAide
+ * 迁移过来，后面让用户自己填写 BV 号之后用得上」：展示层照抄 MGAide `PlayerCommentsView`，
+ * 数据目前恒为空（显示「这首歌曲没有平台上架」空态），后续接 BV 号时填充 [commentsState]。
+ *
+ * @param active 本页是否正落定在当前 pager 页（按 settledPage 传入）
+ * @param commentsState 一首歌一份的评论状态（宿主持有）
  */
 @Composable
-private fun LocalNoCommentsPlaceholder(active: Boolean) {
-    if (!active) return
-    Box(modifier = Modifier.fillMaxSize())
+private fun LocalNoCommentsPlaceholder(
+    active: Boolean,
+    viewModel: MusicViewModel,
+    accentColor: Color,
+    seekBarMode: SeekBarMode,
+    commentsState: PlayerCommentsState,
+    artworkAnchor: PlayerSheetArtworkAnchor? = null,
+) {
+    if (!active && commentsState.items.isEmpty()) {
+        // 未落定且无数据：不组合整页（与原占位行为一致，避免三份 pager 同时跑顶栏动画）
+        Box(modifier = Modifier.fillMaxSize())
+        return
+    }
+    PlayerCommentsView(
+        state = commentsState,
+        accentColor = accentColor,
+        viewModel = viewModel,
+        seekBarMode = seekBarMode,
+        active = active,
+        artworkAnchor = artworkAnchor,
+    )
 }
