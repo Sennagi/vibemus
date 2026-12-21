@@ -147,6 +147,12 @@ fun HomeScreen(
     val hasMusic = currentSong != null && playlist.isNotEmpty()
     val currentKey = currentSong?.stableKey()
 
+    // mini 播放器左右滑动时显示「将要切到的那首」（MGAide 同款），首/尾曲为 null
+    val currentSongKey = currentSong?.stableKey()
+    val miniPlaylistIndex = playlist.indexOfFirst { it.stableKey() == currentSongKey }
+    val previousOfCurrent = if (miniPlaylistIndex > 0) playlist[miniPlaylistIndex - 1] else null
+    val nextOfCurrent = if (miniPlaylistIndex in 0 until playlist.lastIndex) playlist[miniPlaylistIndex + 1] else null
+
     // 模板背板桥接到 homeScreenBlurBackdrop，让 NavGraph 的播放页过渡合成器采到同一块画面
     val templateBackdrop = currentSecondaryPageBackdrop
     SideEffect { homeScreenBlurBackdrop.value = templateBackdrop.value }
@@ -273,34 +279,34 @@ fun HomeScreen(
                 )
             }
 
-            // ── mini 播放器（底栏上方） ──
-            if (hasMusic) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(bottom = miniBottom)
-                        .then(miniDragGesture),
-                ) {
-                    MiniPlayer(
-                        song = currentSong,
-                        isPlaying = isPlaying,
-                        previousTrack = null,
-                        nextTrack = null,
-                        onPreviousClick = { viewModel.playPrevious() },
-                        onPlayPauseClick = { viewModel.togglePlayPause() },
-                        onNextClick = { viewModel.playNext() },
-                        onOpenQueue = { queueSheetOpen.value = true },
-                        onExpand = { playerSheet?.open() },
-                        sheetState = playerSheet,
-                        sheetCardLayer = miniCardLayer,
-                        sheetContentLayer = miniContentLayer,
-                        miuixBackdrop = backdrop,
-                        blurColors = bottomBlurColors,
-                        horizontalPadding = if (isPhoneLandscape) 0.dp else null,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+            // ── mini 播放器（底栏上方，常驻） ──
+            // MGAide 口径：mini 不按「有没有在播」显隐，song == null 时卡片照常渲染、
+            // 显示「暂未播放 / —」，队列键与播放键隐藏；上滑展开手势仅在有序列时挂。
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = miniBottom)
+                    .then(if (hasMusic) miniDragGesture else Modifier),
+            ) {
+                MiniPlayer(
+                    song = currentSong,
+                    isPlaying = isPlaying,
+                    previousTrack = if (isPhoneLandscape) null else previousOfCurrent,
+                    nextTrack = if (isPhoneLandscape) null else nextOfCurrent,
+                    onPreviousClick = { viewModel.playPrevious() },
+                    onPlayPauseClick = { viewModel.togglePlayPause() },
+                    onNextClick = { viewModel.playNext() },
+                    onOpenQueue = { if (currentSong != null) queueSheetOpen.value = true },
+                    onExpand = { if (hasMusic) playerSheet?.open() },
+                    sheetState = playerSheet,
+                    sheetCardLayer = miniCardLayer,
+                    sheetContentLayer = miniContentLayer,
+                    miuixBackdrop = backdrop,
+                    blurColors = bottomBlurColors,
+                    horizontalPadding = if (isPhoneLandscape) 0.dp else null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
     ) {
