@@ -108,8 +108,11 @@ fun NewPlaylistSheet(
                     label = tr("歌单名称", ja = "プレイリスト名", en = "Playlist name", hk = "歌單名稱"),
                     useLabelAsPlaceholder = true,
                     cornerRadius = 20.dp,
+                    // miuix 官方默认配色：底色 secondaryContainer（MIUIX / 毛怪主题下是灰底，
+                    // 彩色主题下跟随该主题的容器色），label / 边框走默认。
+                    // 之前写成 surface（白底）与官方不一致。
                     colors = TextFieldDefaults.textFieldColors(
-                        backgroundColor = MiuixTheme.colorScheme.surface,
+                        backgroundColor = MiuixTheme.colorScheme.secondaryContainer,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
