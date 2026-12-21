@@ -72,6 +72,10 @@ sealed interface Route : top.yukonga.miuix.kmp.nav.core.NavKey {
     @Serializable
     data object SettingsPlaybackStyle : Route
 
+    /** 设置 → 音频 → 背屏样式（仅小米 17/18 Pro 系列定向显示，2026-12-15 用户要求） */
+    @Serializable
+    data object SettingsRearScreenStyle : Route
+
     /** 播放样式详情页（皮肤预览轮播 + 编辑样式 / 立即使用），skin = [PlayerSkin.name] */
     @Serializable
     data class SettingsPlaybackStyleDetail(val skin: String) : Route

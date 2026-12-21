@@ -102,6 +102,14 @@ internal fun SettingsAudioScreen(onBack: () -> Unit) {
                         },
                         onClick = { navController?.push(Route.SettingsPlaybackStyle) }
                     )
+                    // 2026-12-15 用户要求：设置-音频新增「背屏样式」入口，位于「播放样式」下方，
+                    // 仅对小米 17 Pro / 17 Pro Max / 18 Pro / 18 Pro Max 定向显示（见 RearScreenDeviceSupport）。
+                    if (com.sennagiapp.mgaide.utils.RearScreenDeviceSupport.isSupported()) {
+                        ArrowPreference(
+                            title = tr("背屏样式", ja = "背画面スタイル", en = "Rear screen style", hk = "背屏樣式"),
+                            onClick = { navController?.push(Route.SettingsRearScreenStyle) }
+                        )
+                    }
                 }
             }
         }

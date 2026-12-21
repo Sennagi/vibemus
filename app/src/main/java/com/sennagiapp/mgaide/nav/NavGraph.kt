@@ -339,6 +339,12 @@ fun MgaideNavHost() {
                         entry<Route.SettingsTheme> { com.sennagiapp.mgaide.ui.settings.SettingsThemeScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsAudio> { com.sennagiapp.mgaide.ui.settings.SettingsAudioScreen(onBack = { navController.pop() }) }
                         entry<Route.BlockedArtists> { com.sennagiapp.mgaide.ui.settings.BlockedArtistsScreen(onBack = { navController.pop() }) }
+                        // 设置 → 音频 → 背屏样式（2026-12-15）：仅小米 17/18 Pro 系列有入口。
+                        entry<Route.SettingsRearScreenStyle> {
+                            com.sennagiapp.mgaide.ui.settings.SettingsRearScreenStyleScreen(
+                                onBack = { navController.pop() },
+                            )
+                        }
                         entry<Route.SettingsPlaybackStyle> { route ->
                             com.sennagiapp.mgaide.ui.settings.SettingsPlaybackStyleScreen(
                                 onBack = { navController.pop() },
