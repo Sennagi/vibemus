@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -204,10 +206,18 @@ fun HomeScreen(
     // 歌词块状态：页面级持有（进程级缓存），只有重启 / 下拉刷新才换歌
     val lyricPreview = rememberLyricPreview(library, homeRandomSeed.intValue)
 
+    // ── 搜索浮层状态（照抄 MGAide：查询词 / 搜索记录 / 待删除的记录） ──
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchHistory by remember { mutableStateOf(com.sennagiapp.mgaide.data.search.SearchPrefs.history(context)) }
+    var searchDeletingQuery by remember { mutableStateOf<String?>(null) }
+
     // ── 「我的」页分区状态 ──
     val mineTab = MineTabState.selected
     var minePlaylistDialogOpen by rememberSaveable { mutableStateOf(false) }
 
+    // 根 Box：MgListPage 与搜索浮层是兄弟节点，浮层盖在最上（MGAide 同款：zIndex 21f）
+    Box(modifier = Modifier.fillMaxSize()) {
     MgListPage(
         title = title,
         onBack = {},
@@ -237,8 +247,17 @@ fun HomeScreen(
                 }
             }
         } else null,
-        // 顶栏右侧操作：曲库 → 排序钮；我的 → 设置钮
+        // 顶栏右侧操作：搜索钮常驻（MGAide 同款）；曲库 → 排序钮；我的 → 设置钮
         actions = {
+            // 搜索钮（玻璃图标集按 28dp 绘制，与顶栏其它按钮同规格）
+            GlassIconButton(onClick = { searchExpanded = true }) {
+                Icon(
+                    imageVector = MgaideIcons.Search,
+                    contentDescription = tr("搜索", ja = "検索", en = "Search", hk = "搜尋"),
+                    modifier = Modifier.size(28.dp),
+                    tint = MiuixTheme.colorScheme.onSurface,
+                )
+            }
             when (selectedTab) {
                 TAB_LIBRARY -> {
                     LibrarySortButton(
@@ -371,6 +390,74 @@ fun HomeScreen(
         }
     }
 
+    // ── 玻璃搜索浮层（照抄 MGAide：整页覆盖，搜索框从状态栏落下） ──
+    // 空查询 = 搜索记录；有查询 = 歌曲 / 专辑 / 艺术家三板块结果。
+    val searchSections = remember(searchQuery, library, albums, artists) {
+        com.sennagiapp.mgaide.ui.search.buildSearchSections(searchQuery, library, albums, artists)
+    }
+    com.sennagiapp.mgaide.ui.search.GlassSearchOverlay(
+        expanded = searchExpanded,
+        modifier = Modifier
+            .matchParentSize()
+            .zIndex(21f),
+        onDismissRequest = {
+            searchExpanded = false
+            searchQuery = ""
+            searchDeletingQuery = null
+        },
+        label = tr("搜索歌曲、专辑、艺术家", ja = "曲・アルバム・アーティストを検索", en = "Search songs, albums, artists", hk = "搜尋歌曲、專輯、藝術家"),
+        query = searchQuery,
+        onQueryChange = { searchQuery = it },
+        onQuerySubmit = { text ->
+            val trimmed = text.trim()
+            if (trimmed.isNotEmpty()) searchHistory = com.sennagiapp.mgaide.data.search.SearchPrefs.record(context, trimmed)
+        },
+    ) { query ->
+        if (query.isBlank()) {
+            com.sennagiapp.mgaide.ui.search.SearchHistoryContent(
+                history = searchHistory,
+                deletingQuery = searchDeletingQuery,
+                onHistoryClick = { text ->
+                    searchQuery = text
+                    searchHistory = com.sennagiapp.mgaide.data.search.SearchPrefs.record(context, text)
+                },
+                onHistoryLongClick = { searchDeletingQuery = it },
+                onHistoryRemove = { text ->
+                    searchDeletingQuery = null
+                    searchHistory = com.sennagiapp.mgaide.data.search.SearchPrefs.remove(context, text)
+                },
+                onDeletingExit = { searchDeletingQuery = null },
+                onClearHistory = {
+                    com.sennagiapp.mgaide.data.search.SearchPrefs.clear(context)
+                    searchHistory = emptyList()
+                },
+            )
+        } else {
+            com.sennagiapp.mgaide.ui.search.SearchResultsContent(
+                query = query,
+                sections = searchSections,
+                allSongs = library,
+                onSongClick = { item, list ->
+                    // 点结果：收起浮层再播，避免键盘/浮层压住播放页
+                    searchExpanded = false
+                    searchQuery = ""
+                    viewModel.playMusic(item, list)
+                },
+                onSongLongClick = { item -> actionSheetTrigger.value = item },
+                onAlbumClick = { album ->
+                    searchExpanded = false
+                    searchQuery = ""
+                    navController?.push(Route.LibraryAlbumDetail(album.name, album.artist))
+                },
+                onArtistClick = { artist ->
+                    searchExpanded = false
+                    searchQuery = ""
+                    navController?.push(Route.LibraryArtistDetail(artist.name))
+                },
+            )
+        }
+    }
+
     // 首页板块排序 / 显隐弹窗（底部「自定义」按钮进来；✓ 才落盘）
     HomeSectionOrderSheet(
         show = sectionSheetOpen,
@@ -391,6 +478,7 @@ fun HomeScreen(
     if (minePlaylistDialogOpen) {
         NewPlaylistPlaceholderDialog(onDismiss = { minePlaylistDialogOpen = false })
     }
+    } // 根 Box
 }
 
 /** 首页随机推荐的换一批种子。 */
