@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -83,6 +84,8 @@ import com.sennagiapp.mgaide.ui.search.SearchModeEasing
 import com.sennagiapp.mgaide.data.mine.MinePlaylist
 import com.sennagiapp.mgaide.ui.components.dockFadeBlur
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import com.sennagiapp.mgaide.ui.components.MgBottomBarItem
 import com.sennagiapp.mgaide.ui.components.MgListPage
@@ -202,6 +205,25 @@ fun HomeScreen(
 
     // ── 曲库页：排序 / 视图模式状态（持久化到 Settings prefs） ──
     val prefs = remember { context.getSharedPreferences(com.sennagiapp.mgaide.data.local.PrefsFiles.Settings, Context.MODE_PRIVATE) }
+
+    // ── 播放界面首次使用引导（照 MGAide 搬，见 PlayerGuideDialog）──
+    // 触发条件 = 播放界面静止铺满（playerSheet.visibleAtRest，过渡/拖拽中不算）持续 1 秒。
+    // 弹出后若用户收回播放界面，弹窗跟着关（不悬在首页上），下次展开仍会再提醒。
+    var showPlayerEditGuide by remember { mutableStateOf(false) }
+    LaunchedEffect(playerSheet, prefs) {
+        if (prefs.getBoolean("player_edit_guide_shown", false)) return@LaunchedEffect
+        snapshotFlow { playerSheet?.visibleAtRest == true }
+            .distinctUntilChanged()
+            .collectLatest { atRest ->
+                if (!atRest) {
+                    showPlayerEditGuide = false
+                    return@collectLatest
+                }
+                delay(1000L)
+                // 1 秒内被收回（atRest 已翻回 false）会走 cancel，不会走到这里
+                if (!prefs.getBoolean("player_edit_guide_shown", false)) showPlayerEditGuide = true
+            }
+    }
     var sortMode by rememberSaveable {
         mutableStateOf(
             prefs.getString(KEY_SORT_MODE, null)?.let { runCatching { MusicLibrarySortMode.valueOf(it) }.getOrNull() }
@@ -898,6 +920,18 @@ fun HomeScreen(
         }
     }
     } // 根 Box
+
+    // 播放界面首次使用提醒（照 MGAide 搬）：第一段「左右滑动查看评论与歌词」，
+    // 第二段「长按空白处可进行个性化」。点「我已知晓」/「跳过」/直接关掉都算知晓，
+    // 写入 prefs 后不再弹。
+    PlayerGuideDialog(
+        show = showPlayerEditGuide,
+        backdrop = homeScreenBlurBackdrop.value,
+        onFinish = {
+            prefs.edit().putBoolean("player_edit_guide_shown", true).apply()
+            showPlayerEditGuide = false
+        },
+    )
 }
 
 /**
