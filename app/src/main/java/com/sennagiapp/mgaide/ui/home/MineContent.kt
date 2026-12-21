@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,9 +34,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,8 +50,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,28 +68,44 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.sennagiapp.mgaide.data.model.MusicItem
+import com.sennagiapp.mgaide.data.mine.loadMineTabWidgets
+import com.sennagiapp.mgaide.data.mine.saveMineTabWidgets
+import com.sennagiapp.mgaide.data.mine.isMinePlaylistId
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.sennagiapp.mgaide.ui.i18n.tr
 import com.sennagiapp.mgaide.ui.theme.MgaideIcons
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixIndication
 import top.yukonga.miuix.kmp.utils.pressable
 
 // ── 小部件口径（与 MGAide MineScreen / MineWidgetGrid 逐值一致） ───────────────
 
-/** 所有「我的」页小部件卡共用的圆角。 */
-internal val MineWidgetCardRadius = 24.dp
-internal val MineWidgetCardShape = RoundedCornerShape(MineWidgetCardRadius)
 
-/** 网格：160dp 卡宽、最小 12dp 列间距、20dp 左右边距。 */
-internal val MineWidgetCell = 160.dp
-internal val MineWidgetMinGap = 12.dp
-internal val MineWidgetSidePadding = 20.dp
+/**
+ * 卡片窗口矩形的**延迟求值**句柄（MGAide `MineWidgetBoundsTracker` 同实现）。
+ *
+ * ⚠ 不要在 `onGloballyPositioned` 里就把结果算成 [Rect] 存下来：按下时格子被 `widgetPressSink`
+ * 缩放，`positionInWindow()` 含祖先变换、`coordinates.size` 不含 —— 存下来的矩形会偏。
+ * 这里只留引用，等真正要用的那一刻现算：宿主会等按压回弹播完才开形变，那时缩放已是 1f。
+ */
+private class MineWidgetBoundsTracker {
+    private var coordinates: LayoutCoordinates? = null
 
-/** 按压下沉比例。 */
-private const val MineWidgetSinkScale = 0.94f
+    fun update(c: LayoutCoordinates) {
+        coordinates = c
+    }
+
+    /** 当前窗口矩形（未缩放口径）；还没量到或已脱离组合时返回 [Rect.Zero]。 */
+    fun current(): Rect {
+        val c = coordinates ?: return Rect.Zero
+        if (!c.isAttached) return Rect.Zero
+        val pos = c.positionInWindow()
+        return Rect(pos.x, pos.y, pos.x + c.size.width, pos.y + c.size.height)
+    }
+}
 
 /** 「我的」页分区 key（与 MGAide 一致：首页 / 音频 / 面基）。 */
 internal object MineTab {
@@ -90,57 +115,13 @@ internal object MineTab {
     val order = listOf(Home, Audio, Meet)
 }
 
-/** 网格规格：列数、卡宽（dp）、间距（px）。 */
-internal data class MineWidgetGridSpec(val columns: Int, val cell: androidx.compose.ui.unit.Dp, val gapPx: Int)
-
-/** 与曲库宫格同源：按含边距的整行宽度推列数（2~6 列）。 */
-/**
- * @param rowWidth 整行可用宽（**含**两侧 [MineWidgetSidePadding]，即容器实测宽）
- */
-internal fun mineWidgetGridSpec(rowWidth: Dp, density: androidx.compose.ui.unit.Density): MineWidgetGridSpec {
-    val columns = if (rowWidth.value <= 0f) 2 else libraryGridColumns(rowWidth.value.toInt()).coerceIn(2, 6)
-    val cellPx = with(density) { MineWidgetCell.roundToPx() }
-    val rowPx = with(density) { rowWidth.roundToPx() } - with(density) { MineWidgetSidePadding.roundToPx() } * 2
-    val minGap = with(density) { MineWidgetMinGap.roundToPx() }
-    // 剩余宽全部摊到列间：gap = (row - n*cell) / (n-1)，不小于 minGap
-    val gap = if (columns <= 1) 0 else ((rowPx - cellPx * columns) / (columns - 1)).coerceAtLeast(minGap)
-    return MineWidgetGridSpec(columns, MineWidgetCell, gap)
-}
-
-/**
- * 小部件按压下沉（MGAide `widgetPressSink` 同款）：按下弹簧沉到 0.94、松手弹回 1f。
- */
-internal fun Modifier.widgetPressSink(): Modifier = composed {
-    val interactionSource = remember { MutableInteractionSource() }
-    val sinkScale = remember { androidx.compose.animation.core.Animatable(1f) }
-    val sinkSpec = remember { spring<Float>(dampingRatio = 0.8f, stiffness = 600f) }
-    LaunchedEffect(interactionSource) {
-        interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> sinkScale.animateTo(MineWidgetSinkScale, sinkSpec)
-                is PressInteraction.Release, is PressInteraction.Cancel -> {
-                    try {
-                        if (sinkScale.value > MineWidgetSinkScale + 0.001f) {
-                            sinkScale.animateTo(MineWidgetSinkScale, sinkSpec)
-                        }
-                        sinkScale.animateTo(1f, sinkSpec)
-                    } finally {
-                    }
-                }
-            }
-        }
-    }
-    pressable(interactionSource = interactionSource, indication = null, delay = null)
-        .graphicsLayer {
-            scaleX = sinkScale.value
-            scaleY = sinkScale.value
-        }
-}
 
 // ── 页面内容 ─────────────────────────────────────────────────────────────────
 
 /**
  * 「我的」页内容（MGAide 风格）：头像区 + 分类胶囊 + 小部件网格。
+ *
+ * 编辑态（长按进入）与添加弹窗状态由 [HomeScreen] 持有，切底栏 tab 不丢失。
  */
 internal fun LazyListScope.mineContent(
     selectedTab: String,
@@ -150,7 +131,22 @@ internal fun LazyListScope.mineContent(
     favorites: List<MusicItem>,
     history: List<com.sennagiapp.mgaide.data.model.PlaybackRecord>,
     playlists: List<com.sennagiapp.mgaide.data.mine.MinePlaylist>,
-    onOpenPlaylist: (playlist: com.sennagiapp.mgaide.data.mine.MinePlaylist) -> Unit = {},
+    widgetEditing: Boolean,
+    onWidgetEditingChange: (Boolean) -> Unit,
+    widgetAddSheetShowing: Boolean,
+    onWidgetAddSheetChange: (Boolean) -> Unit,
+    widgetLayoutRevision: Int,
+    onWidgetIdsChanged: () -> Unit,
+    /** 网格上报「可视区最左上可用槽位」（插入下标 to 落点矩形），给添加弹窗的飞行终点用。 */
+    onInsertSlotInfo: (Pair<Int, Rect>?) -> Unit = {},
+    /** 网格上报「加号格 / 末尾下一格」的落点矩形（空表时弹窗的飞行终点）。 */
+    onAddSlotBounds: (Rect?) -> Unit = {},
+    /** 正在等飞行卡落地的新卡 id：落地那一帧才显形。 */
+    pendingRevealId: String? = null,
+    /** 一镜到底正在打开的歌单 id：那张卡原位 alpha 0 占位（MGAide MineHiddenWhileMorphing 同口径）。 */
+    morphingPlaylistId: String? = null,
+    /** 打开歌单详情；[bounds] 取卡片窗口矩形（一镜到底起点），返回 Rect.Zero 时走普通推入。 */
+    onOpenPlaylist: (playlist: com.sennagiapp.mgaide.data.mine.MinePlaylist, bounds: () -> Rect) -> Unit = { _, _ -> },
     onOpenHistory: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenLibrary: () -> Unit,
@@ -171,99 +167,267 @@ internal fun LazyListScope.mineContent(
     val todayHourMinutes = computeTodayHourMinutes(history)
     val todayListenHours = todayHourMinutes.sum() / 60
 
-    when (selectedTab) {
-        MineTab.Audio -> {
-            item(key = "mine_audio_widgets") {
-MineWidgetGrid(
-                    buildList {
-                        add {
-                            MineFavoritesWidgetCard(
-                                favoritesList = favorites,
-                                fallbackCovers = library.mapNotNull { it.cover?.takeIf { c -> c.isNotBlank() } },
-                                onClick = onOpenFavorites,
-                            )
-                        }
-                        add {
-                            MineHistoryWidgetCard(
-                                todayListenHours = todayListenHours,
-                                todayHourMinutes = todayHourMinutes,
-                                onClick = onOpenHistory,
-                            )
-                        }
-                        playlists.forEach { playlist ->
-                            add {
-                                MineFavoritesWidgetCard(
-                                    favoritesList = playlist.songs,
-                                    fallbackCovers = emptyList(),
-                                    title = playlist.name,
-                                    onClick = { onOpenPlaylist(playlist) },
-                                )
-                            }
+    item(key = "mine_widgets") {
+        val context = LocalContext.current
+        // 每个 tab 一份清单（与 MGAide `tabWidgetIds` 同口径）；布局被外部改写时按 revision 重读
+        var widgetIds by remember(selectedTab, widgetLayoutRevision) {
+            mutableStateOf(loadMineTabWidgets(context, selectedTab, defaultMineTabWidgets(selectedTab)))
+        }
+        /**
+         * 按基础 id 找卡片；歌单 id（playlist_N）按名字走收藏卡。
+         * 点击走 [open]（由网格传入按压门控版本：等回弹播完再真正打开）。
+         */
+        fun cardFor(id: String, open: (bounds: () -> Rect) -> Unit): (@Composable () -> Unit)? {
+            val base = mineWidgetBaseId(id)
+            return when {
+                base == "history" -> {
+                    { MineHistoryWidgetCard(todayListenHours = todayListenHours, todayHourMinutes = todayHourMinutes, onOpen = open) }
+                }
+                base == "favorites" -> {
+                    {
+                        MineFavoritesWidgetCard(
+                            favoritesList = favorites,
+                            fallbackCovers = library.mapNotNull { it.cover?.takeIf { c -> c.isNotBlank() } },
+                            onOpen = open,
+                        )
+                    }
+                }
+                base == "library" -> {
+                    {
+                        MineSimpleWidgetCard(
+                            title = tr("本地音乐", ja = "ローカルミュージック", en = "Local music", hk = "本地音樂"),
+                            summary = tr("%d 首", ja = "%d 曲", en = "%d songs", hk = "%d 首").format(library.size),
+                            icon = MgaideIcons.Music,
+                            onOpen = open,
+                        )
+                    }
+                }
+                base == "playlists" -> {
+                    {
+                        MineSimpleWidgetCard(
+                            title = tr("歌单", ja = "プレイリスト", en = "Playlists", hk = "歌單"),
+                            summary = tr("%d 个", ja = "%d 個", en = "%d", hk = "%d 個").format(playlists.size),
+                            icon = MgaideIcons.NotesFill,
+                            onOpen = open,
+                        )
+                    }
+                }
+                base == "exchange" -> { { MineExchangeActionWidgetCard(onOpen = open) } }
+                isMinePlaylistId(base) -> {
+                    val pl = playlists.firstOrNull { it.id == base } ?: return null
+                    {
+                        MineHiddenWhileMorphing(hidden = morphingPlaylistId == pl.id) {
+                            MineFavoritesWidgetCard(favoritesList = pl.songs, fallbackCovers = emptyList(), title = pl.name, onOpen = open)
                         }
                     }
-                )
+                }
+                else -> null
             }
         }
-        MineTab.Meet -> {
-            item(key = "mine_meet_widgets") {
-MineWidgetGrid(
-                    listOf(
-                        { MineExchangeActionWidgetCard(onClick = {}) },
-                        {
-                            MineSimpleWidgetCard(
-                                title = tr("歌单", ja = "プレイリスト", en = "Playlists", hk = "歌單"),
-                                summary = tr("%d 个", ja = "%d 個", en = "%d", hk = "%d 個").format(playlists.size),
-                                icon = MgaideIcons.NotesFill,
-                                onClick = onCreatePlaylistClick,
-                            )
-                        },
-                    )
-                )
+        fun writeIds(ids: List<String>) {
+            widgetIds = ids
+            saveMineTabWidgets(context, selectedTab, ids)
+            onWidgetIdsChanged()
+        }
+        MineTabWidgets(
+            widgetIds = widgetIds,
+            cardFor = ::cardFor,
+            editing = widgetEditing,
+            onWidgetEditingChange = onWidgetEditingChange,
+            onWidgetAddSheetChange = onWidgetAddSheetChange,
+            persistKey = "mine_widgets_" + selectedTab,
+            onWriteIds = ::writeIds,
+            onDeletePlaylist = { id -> com.sennagiapp.mgaide.data.mine.MinePlaylistStore.delete(context, id) },
+            onInsertSlotInfo = onInsertSlotInfo,
+            onAddSlotBounds = onAddSlotBounds,
+            pendingRevealId = pendingRevealId,
+            onOpenCard = { id, bounds ->
+                val base = mineWidgetBaseId(id)
+                when {
+                    base == "history" -> onOpenHistory()
+                    base == "favorites" -> onOpenFavorites()
+                    base == "library" -> onOpenLibrary()
+                    base == "playlists" -> onCreatePlaylistClick()
+                    isMinePlaylistId(base) -> playlists.firstOrNull { it.id == base }?.let { onOpenPlaylist(it, bounds) }
+                }
+            },
+        )
+    }
+}
+
+/** 各 tab 出厂默认清单（与 MGAide `defaultIds` 同口径，VibeMus 只放已实装的小部件）。 */
+internal fun defaultMineTabWidgets(tab: String): List<String> = when (tab) {
+    MineTab.Audio -> listOf("favorites", "history")
+    MineTab.Meet -> listOf("exchange", "playlists")
+    else -> listOf("history", "favorites", "library", "playlists")
+}
+
+/**
+ * 「我的」页某一 tab 的小部件网格（MGAide `MineTabGrid` 同口径）：
+ * 空表 → 虚线加号卡；非空 → [MineAdaptiveWidgetGrid]（长按拖动排序 / 编辑态红点删除）。
+ */
+@Composable
+private fun MineTabWidgets(
+    widgetIds: List<String>,
+    cardFor: (id: String, open: (bounds: () -> Rect) -> Unit) -> (@Composable () -> Unit)?,
+    editing: Boolean,
+    onWidgetEditingChange: (Boolean) -> Unit,
+    onWidgetAddSheetChange: (Boolean) -> Unit,
+    persistKey: String,
+    onWriteIds: (List<String>) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
+    onInsertSlotInfo: (Pair<Int, Rect>?) -> Unit,
+    onAddSlotBounds: (Rect?) -> Unit,
+    pendingRevealId: String?,
+    onOpenCard: (id: String, bounds: () -> Rect) -> Unit,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val pressGate = remember { MineWidgetPressGate() }
+    // 复位刻度：只作兜底（Release 真的丢了的时候，把缩放瞬时归 1，别停在 0.94）
+    var widgetTapTick by remember { mutableIntStateOf(0) }
+    val editingNow by rememberUpdatedState(editing)
+    // 点击门控（MGAide `widgetTapWithBounds` 同口径）：等格子里的 widgetPressSink 把缩放弹回 1f
+    // 再量矩形并打开 —— 卡片被抽走/被盖住那一刻本来就在正常比例，返回时无需补复位。
+    // ⚠ 不能在点击那一刻量：按下时格子被缩放，窗口坐标带下沉量、尺寸却是未缩放值。
+    val gatedOpen: (String) -> (bounds: () -> Rect) -> Unit = { id ->
+        { bounds ->
+            if (!editingNow) {
+                scope.launch {
+                    if (!pressGate.awaitPressSettled()) widgetTapTick++
+                    val b = bounds()
+                    if (b != Rect.Zero) onOpenCard(id) { b }
+                }
             }
         }
-        else -> {
-            item(key = "mine_home_widgets") {
-MineWidgetGrid(
-                    listOf(
-                        {
-                            MineHistoryWidgetCard(
-                                todayListenHours = todayListenHours,
-                                todayHourMinutes = todayHourMinutes,
-                                onClick = onOpenHistory,
-                            )
-                        },
-                        {
-                            MineFavoritesWidgetCard(
-                                favoritesList = favorites,
-                                fallbackCovers = library.mapNotNull { it.cover?.takeIf { c -> c.isNotBlank() } },
-                                onClick = onOpenFavorites,
-                            )
-                        },
-                        {
-                            MineSimpleWidgetCard(
-                                title = tr("本地音乐", ja = "ローカルミュージック", en = "Local music", hk = "本地音樂"),
-                                summary = tr("%d 首", ja = "%d 曲", en = "%d songs", hk = "%d 首").format(library.size),
-                                icon = MgaideIcons.Music,
-                                onClick = onOpenLibrary,
-                            )
-                        },
-                        {
-                            MineSimpleWidgetCard(
-                                title = tr("歌单", ja = "プレイリスト", en = "Playlists", hk = "歌單"),
-                                summary = tr("%d 个", ja = "%d 個", en = "%d", hk = "%d 個").format(playlists.size),
-                                icon = MgaideIcons.NotesFill,
-                                onClick = onCreatePlaylistClick,
-                            )
-                        },
-                    )
-                )
+    }
+    // cells 与 cellIds 必须严格一一对应：卡片资源缺失的 id 要同时从两边剔掉
+    val ids = widgetIds.filter { cardFor(it, gatedOpen(it)) != null }
+    val cells = ids.map { cardFor(it, gatedOpen(it))!! }
+    var tabWasEmpty by remember { mutableStateOf(cells.isEmpty()) }
+    val firstFromEmpty = tabWasEmpty && cells.isNotEmpty()
+    SideEffect { if (tabWasEmpty != cells.isEmpty()) tabWasEmpty = cells.isEmpty() }
+
+    var pendingRemoveId by remember { mutableStateOf<String?>(null) }
+    var burstRemoveId by remember { mutableStateOf<String?>(null) }
+    // 「添加到组件」落点：空表时报加号格；非空时按首格 + 网格规格推「可视区最左上整行行首」
+    var addSlotBounds by remember { mutableStateOf<Rect?>(null) }
+    var firstCellBounds by remember { mutableStateOf<Rect?>(null) }
+    var insertSlotInfo by remember { mutableStateOf<Pair<Int, Rect>?>(null) }
+    var gridSpec by remember { mutableStateOf<MineWidgetGridSpec?>(null) }
+    // 落点 / 插入下标在 LazyColumn 的 item 里算，弹窗拿不到，上抛给页面级状态（MGAide 同口径）
+    LaunchedEffect(addSlotBounds, insertSlotInfo) {
+        onAddSlotBounds(addSlotBounds)
+        onInsertSlotInfo(insertSlotInfo)
+    }
+
+    val pendingEntry = pendingRemoveId?.let { id -> mineWidgetEntryOf(id) }
+    MineWidgetRemoveDialog(
+        show = pendingRemoveId != null && pendingEntry != null,
+        widgetTitle = pendingEntry?.displayTitle.orEmpty(),
+        deletePlaylist = pendingEntry?.isDeletablePlaylist == true,
+        onDismissRequest = { pendingRemoveId = null },
+        onConfirm = {
+            val id = pendingRemoveId ?: return@MineWidgetRemoveDialog
+            pendingRemoveId = null
+            WidgetRemoveSound.play(context)
+            burstRemoveId = id
+        },
+    )
+
+    if (cells.isEmpty()) {
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = MineWidgetSidePadding)) {
+            Box(
+                modifier = Modifier
+                    .size(MineWidgetCell)
+                    .onGloballyPositioned { c ->
+                        val pos = c.positionInWindow()
+                        addSlotBounds = Rect(pos.x, pos.y, pos.x + c.size.width, pos.y + c.size.height)
+                        insertSlotInfo = null
+                    },
+            ) {
+                MineWidgetAddCell(onClick = { onWidgetAddSheetChange(true) })
             }
+        }
+    } else {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val spec = remember(maxWidth, density) { mineWidgetGridSpec(maxWidth - MineWidgetSidePadding * 2, density) }
+            // 「添加到可视区最左上」（MGAide 2026-12-05 口径）：落点 = 可视区里最靠上的整行行首，
+            // 插入时该行及以下组件整体后移一行，新卡片正好出现在眼前。顶部让出 120dp、底部让出 96dp。
+            val screenH = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }
+            LaunchedEffect(firstCellBounds, spec, ids.size, screenH) {
+                val first = firstCellBounds
+                insertSlotInfo = if (first == null || screenH <= 0f) {
+                    null
+                } else {
+                    val cellPx = with(density) { spec.cell.toPx() }
+                    val stepPx = cellPx + spec.gapPx
+                    val columns = spec.columns.coerceAtLeast(1)
+                    val safeTop = with(density) { 120.dp.toPx() }
+                    val safeBottom = screenH - with(density) { 96.dp.toPx() }
+                    if (safeBottom > safeTop) {
+                        var found: Pair<Int, Rect>? = null
+                        for (r in 0..(ids.size / columns)) {
+                            val top = first.top + r * stepPx
+                            val bottom = top + cellPx
+                            if (top >= safeTop && bottom <= safeBottom) {
+                                found = (r * columns) to Rect(first.left, top, first.left + cellPx, bottom)
+                                break
+                            }
+                        }
+                        found
+                    } else {
+                        null
+                    }
+                }
+                addSlotBounds = insertSlotInfo?.second ?: first
+            }
+            MineAdaptiveWidgetGrid(
+                availableWidth = maxWidth,
+                cells = cells,
+                persistKey = persistKey,
+                readOrder = { count -> com.sennagiapp.mgaide.data.mine.loadMineWidgetOrder(context, persistKey, count) },
+                writeOrder = { order -> com.sennagiapp.mgaide.data.mine.saveMineWidgetOrder(context, persistKey, order) },
+                layoutRevision = 0,
+                cellIds = ids,
+                editing = editing,
+                allowRemove = true,
+                onRemoveCell = { id -> pendingRemoveId = id },
+                canRemoveCell = { id -> mineWidgetUndeletableIds.contains(mineWidgetBaseId(id)).not() },
+                pressResetKey = widgetTapTick,
+                pressGate = pressGate,
+                burstRemoveId = burstRemoveId,
+                onBurstFinished = {
+                    val id = burstRemoveId ?: return@MineAdaptiveWidgetGrid
+                    burstRemoveId = null
+                    onWriteIds(ids - id)
+                    val base = mineWidgetBaseId(id)
+                    if (isMinePlaylistId(base)) onDeletePlaylist(base)
+                },
+                onFirstCellBounds = { firstCellBounds = it },
+                onGridBounds = {},
+                onLongDragStart = { if (!editing) onWidgetEditingChange(true) },
+                pendingRevealId = pendingRevealId,
+                firstCellIsNew = firstFromEmpty,
+            )
         }
     }
 }
 
+/** 小部件 id → 目录条目（删除弹窗文案用）。歌单条目的标题就是歌单名。 */
+private fun mineWidgetEntryOf(id: String): MineWidgetEntry? {
+    val base = mineWidgetBaseId(id)
+    return mineWidgetCatalog.firstOrNull { it.id == base }
+        ?: if (isMinePlaylistId(base)) {
+            MineWidgetEntry(base, base, "", "音乐", MgaideIcons.NotesFill)
+        } else {
+            null
+        }
+}
+
 /** 今日逐小时收听分钟数（MGAide MineScreen `todayHourMinutes` 同款算法）。 */
-private fun computeTodayHourMinutes(history: List<com.sennagiapp.mgaide.data.model.PlaybackRecord>): IntArray {
+internal fun computeTodayHourMinutes(history: List<com.sennagiapp.mgaide.data.model.PlaybackRecord>): IntArray {
     val today = java.time.LocalDate.now()
     val arr = IntArray(24)
     history.forEach { r ->
@@ -425,42 +589,6 @@ private fun MinePills(
 
 // ── 小部件网格（MGAide MineAdaptiveWidgetGrid 的 Layout 口径） ──────────────
 
-/**
- * 2 列（按宽度自适应）正方形小部件网格：160dp 卡宽、12dp 列间跹、20dp 左右边距，
- * 行列间距相等。
- */
-@Composable
-private fun MineWidgetGrid(cells: List<@Composable () -> Unit>) {
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    // 用容器实测宽（折叠屏 / 横竖切换时 Configuration.screenWidthDp 不可靠）
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        // maxWidth 即整行宽（含两侧 20dp 边距）；spec 内部按 MineWidgetSidePadding 扣除后再算列宽
-        val spec = remember(maxWidth, density) { mineWidgetGridSpec(maxWidth, density) }
-        val cellPxInt = with(density) { spec.cell.roundToPx() }
-        val gapPxInt = spec.gapPx
-        val columns = spec.columns
-        val sidePxInt = with(density) { MineWidgetSidePadding.roundToPx() }
-        Layout(
-            modifier = Modifier.fillMaxWidth(),
-            content = { cells.forEach { it() } },
-        ) { measurables, constraints ->
-            val placeables = measurables.map { it.measure(Constraints.fixed(cellPxInt, cellPxInt)) }
-            val rowCount = if (placeables.isEmpty()) 0 else (placeables.size + columns - 1) / columns
-            val rowWidth = cellPxInt * columns + gapPxInt * (columns - 1)
-            // 两侧至少留 MineWidgetSidePadding，再把剩余宽均摊居中
-            val inset = (sidePxInt + (constraints.maxWidth - rowWidth - sidePxInt * 2) / 2).coerceAtLeast(0)
-            layout(constraints.maxWidth, rowCount * cellPxInt + (rowCount - 1) * gapPxInt) {
-                placeables.forEachIndexed { index, placeable ->
-                    placeable.place(
-                        inset + (index % columns) * (cellPxInt + gapPxInt),
-                        (index / columns) * (cellPxInt + gapPxInt),
-                    )
-                }
-            }
-        }
-    }
-}
-
 // ── 小部件卡片 ───────────────────────────────────────────────────────────────
 
 /**
@@ -472,20 +600,20 @@ internal fun MineHistoryWidgetCard(
     todayListenHours: Int,
     todayHourMinutes: IntArray,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit,
+    onOpen: (bounds: () -> Rect) -> Unit = {},
 ) {
+    val bounds = remember { MineWidgetBoundsTracker() }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(MineWidgetCardShape)
             .background(MiuixTheme.colorScheme.surfaceContainer)
-            .widgetPressSink()
+            .onGloballyPositioned { bounds.update(it) }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick,
-            )
+            ) { onOpen { bounds.current() } }
             .padding(14.dp)
     ) {
         Text(
@@ -546,14 +674,16 @@ internal fun MineFavoritesWidgetCard(
     fallbackCovers: List<String>,
     modifier: Modifier = Modifier,
     title: String? = null,
-    onClick: () -> Unit,
+    onOpen: (bounds: () -> Rect) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val bounds = remember { MineWidgetBoundsTracker() }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(MineWidgetCardShape)
+            .onGloballyPositioned { bounds.update(it) }
             .background(MiuixTheme.colorScheme.surfaceContainer),
         contentAlignment = Alignment.BottomStart,
     ) {
@@ -652,12 +782,10 @@ internal fun MineFavoritesWidgetCard(
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .widgetPressSink()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = onClick,
-                )
+                ) { onOpen { bounds.current() } }
         )
     }
 }
@@ -668,20 +796,20 @@ internal fun MineFavoritesWidgetCard(
 @Composable
 internal fun MineExchangeActionWidgetCard(
     modifier: Modifier = Modifier,
-    onClick: () -> Unit,
+    onOpen: (bounds: () -> Rect) -> Unit = {},
 ) {
+    val bounds = remember { MineWidgetBoundsTracker() }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(MineWidgetCardShape)
+            .onGloballyPositioned { bounds.update(it) }
             .background(MiuixTheme.colorScheme.surfaceContainer)
-            .widgetPressSink()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick,
-            )
+            ) { onOpen { bounds.current() } }
             .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -724,21 +852,21 @@ internal fun MineSimpleWidgetCard(
     title: String,
     summary: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
+    onOpen: (bounds: () -> Rect) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val bounds = remember { MineWidgetBoundsTracker() }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(MineWidgetCardShape)
+            .onGloballyPositioned { bounds.update(it) }
             .background(MiuixTheme.colorScheme.surfaceContainer)
-            .widgetPressSink()
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick,
-            )
+            ) { onOpen { bounds.current() } }
             .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {

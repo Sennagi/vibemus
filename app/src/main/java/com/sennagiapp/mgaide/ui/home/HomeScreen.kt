@@ -1,12 +1,25 @@
 package com.sennagiapp.mgaide.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -25,12 +39,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
@@ -56,6 +77,12 @@ import com.sennagiapp.mgaide.nav.LocalQueueSheetOpen
 import com.sennagiapp.mgaide.nav.Route
 import com.sennagiapp.mgaide.ui.components.BottomBarBottomNudge
 import com.sennagiapp.mgaide.ui.components.MgBottomBar
+import com.sennagiapp.mgaide.ui.components.RootOverlay
+import com.sennagiapp.mgaide.ui.search.SearchModeEasing
+import com.sennagiapp.mgaide.data.mine.MinePlaylist
+import com.sennagiapp.mgaide.ui.components.dockFadeBlur
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.sennagiapp.mgaide.ui.components.MgBottomBarItem
 import com.sennagiapp.mgaide.ui.components.MgListPage
 import com.sennagiapp.mgaide.ui.components.MiniPlayer
@@ -220,9 +247,62 @@ fun HomeScreen(
     val minePlaylists = remember(minePlaylistRevision) {
         com.sennagiapp.mgaide.data.mine.MinePlaylistStore.load(context)
     }
+    // ── 「我的」页小部件编辑态（MGAide MineScreen 1110-1140 同口径）──
+    var mineWidgetEditing by rememberSaveable { mutableStateOf(false) }
+    var mineWidgetAddSheet by rememberSaveable { mutableStateOf(false) }
+    // 布局被添加弹窗改写后的版本号：变化时网格丢掉内存 order 重读 SP（MGAide widgetLayoutRevision 同口径）
+    var mineWidgetLayoutRevision by remember { mutableIntStateOf(0) }
+    // 网格上报的「可视区最左上可用槽位」与落点矩形（添加弹窗飞行终点 / 插入下标）
+    var mineInsertSlot by remember { mutableStateOf<Pair<Int, Rect>?>(null) }
+    var mineAddSlotBounds by remember { mutableStateOf<Rect?>(null) }
+    // 正在等飞行卡落地的新卡 id：落地那一帧才显形（MGAide pendingRevealId 同口径）
+    var minePendingRevealId by remember { mutableStateOf<String?>(null) }
+    val isMineTabNow = selectedTab == TAB_MINE
+    BackHandler(enabled = isMineTabNow && mineWidgetEditing && !mineWidgetAddSheet) {
+        mineWidgetEditing = false
+    }
+    LaunchedEffect(mineWidgetEditing) {
+        if (!mineWidgetEditing && mineWidgetAddSheet) mineWidgetAddSheet = false
+    }
+
+    // ── 「我的」页歌单卡 → 歌单详情页 一镜到底（MGAide openFavoritesMorphDetail 同口径）──
+    // 背景：实时页面按 0.9 居中缩 + 5px 模糊（560ms FastOutSlowIn）；源卡原位 alpha 0 占位；
+    // 浮层：MorphPageShell 从卡片矩形展开，快照层前 1/3 段淡出。
+    var playlistMorphTarget by remember { mutableStateOf<MinePlaylist?>(null) }
+    var playlistMorphBounds by remember { mutableStateOf<Rect?>(null) }
+    val playlistMorphBgScale = remember { Animatable(1f) }
+    val playlistMorphBgBlur = remember { Animatable(0f) }
+    val playlistMorphStarted = remember { mutableStateOf(false) }
+    val morphScope = rememberCoroutineScope()
+    fun closePlaylistMorph() {
+        morphScope.launch {
+            playlistMorphBgScale.animateTo(1f, tween(560, easing = FastOutSlowInEasing))
+        }
+        morphScope.launch {
+            playlistMorphBgBlur.animateTo(0f, tween(560, easing = FastOutSlowInEasing))
+        }
+    }
+    // 编辑态 / 一镜到底期间隐藏底栏与 mini 播放器
+    val hideBottomUi = (isMineTabNow && mineWidgetEditing) || playlistMorphTarget != null
 
     // 根 Box：MgListPage 与搜索浮层是兄弟节点，浮层盖在最上（MGAide 同款：zIndex 21f）
     Box(modifier = Modifier.fillMaxSize()) {
+    // 一镜到底期间实时页面按 0.9 居中缩 + 5px 模糊（MGAide MORPH_BACKGROUND_SHRINK 口径）
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = playlistMorphBgScale.value
+                scaleY = playlistMorphBgScale.value
+            }
+            .then(
+                if (playlistMorphBgBlur.value > 0.01f) {
+                    Modifier.dockFadeBlur(progress = { 0f }, blurPx = { playlistMorphBgBlur.value }, scale = { 1f })
+                } else {
+                    Modifier
+                }
+            ),
+    ) {
     MgListPage(
         title = title,
         onBack = {},
@@ -298,6 +378,12 @@ fun HomeScreen(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth(),
             ) {
+                AnimatedVisibility(
+                    visible = !hideBottomUi,
+                    enter = fadeIn(tween(220)),
+                    exit = fadeOut(tween(220)),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
                 MgBottomBar(
                     items = listOf(
                         MgBottomBarItem(TAB_HOME, MgaideIcons.Home, tr("首页", ja = "ホーム", en = "Home", hk = "首頁")),
@@ -312,14 +398,20 @@ fun HomeScreen(
                     onHeightChange = { bottomBarHeight = it },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                }
             }
 
             // ── mini 播放器（底栏上方，常驻） ──
             // MGAide 口径：mini 不按「有没有在播」显隐，song == null 时卡片照常渲染、
             // 显示「暂未播放 / —」，队列键与播放键隐藏；上滑展开手势仅在有序列时挂。
+            AnimatedVisibility(
+                visible = !hideBottomUi,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(220)),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(bottom = miniBottom)
                     .then(if (hasMusic) miniDragGesture else Modifier),
@@ -342,6 +434,7 @@ fun HomeScreen(
                     horizontalPadding = if (isPhoneLandscape) 0.dp else null,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
             }
         },
     ) {
@@ -376,8 +469,33 @@ fun HomeScreen(
                 favorites = favorites,
                 history = history,
                 playlists = minePlaylists,
-                onOpenPlaylist = { playlist ->
-                    navController?.push(Route.PlaylistDetail(playlist.id, playlist.name))
+                widgetEditing = mineWidgetEditing,
+                onWidgetEditingChange = { mineWidgetEditing = it },
+                widgetAddSheetShowing = mineWidgetAddSheet,
+                onWidgetAddSheetChange = { mineWidgetAddSheet = it },
+                widgetLayoutRevision = mineWidgetLayoutRevision,
+                onWidgetIdsChanged = { mineWidgetLayoutRevision++ },
+                onInsertSlotInfo = { mineInsertSlot = it },
+                onAddSlotBounds = { mineAddSlotBounds = it },
+                pendingRevealId = minePendingRevealId,
+                morphingPlaylistId = playlistMorphTarget?.id,
+                onOpenPlaylist = { playlist, bounds ->
+                    val b = bounds() 
+                    if (b == Rect.Zero) {
+                        navController?.push(Route.PlaylistDetail(playlist.id, playlist.name))
+                    } else {
+                        playlistMorphBounds = b
+                        playlistMorphTarget = playlist
+                        playlistMorphStarted.value = false
+                        // 源卡随浮层上屏后已隐藏：等画完再冻结整页快照，然后放行形变 + 背景缩放
+                        morphScope.launch {
+                            withFrameNanos { }
+                            withFrameNanos { }
+                            playlistMorphStarted.value = true
+                            launch { playlistMorphBgScale.animateTo(MORPH_BACKGROUND_SHRINK, tween(560, easing = FastOutSlowInEasing)) }
+                            launch { playlistMorphBgBlur.animateTo(5f, tween(560, easing = FastOutSlowInEasing)) }
+                        }
+                    }
                 },
                 onOpenHistory = { viewModel.setSelectedBottomTabIndex(TAB_LIBRARY) },
                 onOpenFavorites = { viewModel.setSelectedBottomTabIndex(TAB_LIBRARY) },
@@ -482,6 +600,102 @@ fun HomeScreen(
         },
     )
 
+    // ── 编辑态顶栏飞行层（MGAide MineScreen 3220-3290 同款，与底栏同一条官方双曲线）──
+    // 几何 tween(400, SearchModeEasing) 缩放 1.5 → 1；透明度 tween(150, Linear) 进场立即、退场延迟 100ms
+    val mineTbTransition = updateTransition(mineWidgetEditing && isMineTabNow, label = "mineTopBarDock")
+    val mineTbScale by mineTbTransition.animateFloat(
+        transitionSpec = { tween(durationMillis = 400, easing = SearchModeEasing) },
+        label = "mineTbScale",
+    ) { if (it) 1f else 1.5f }
+    val mineTbAlpha by mineTbTransition.animateFloat(
+        transitionSpec = {
+            tween(
+                durationMillis = 150,
+                delayMillis = if (targetState) 0 else 100,
+                easing = LinearEasing,
+            )
+        },
+        label = "mineTbAlpha",
+    ) { if (it) 1f else 0f }
+    var mineTbExiting by remember { mutableStateOf(false) }
+    LaunchedEffect(mineWidgetEditing, isMineTabNow) {
+        val editing = mineWidgetEditing && isMineTabNow
+        if (editing) {
+            mineTbExiting = true
+        } else if (mineTbExiting) {
+            delay(420)
+            mineTbExiting = false
+        }
+    }
+    if ((mineWidgetEditing && isMineTabNow) || mineTbExiting) {
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(30f)
+                .graphicsLayer {
+                    scaleX = mineTbScale
+                    scaleY = mineTbScale
+                    alpha = mineTbAlpha
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                },
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = statusBarTop)
+                    .height(52.dp)
+                    .padding(start = 12.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                MineAddCapsule(onClick = { mineWidgetAddSheet = true })
+                MineDoneCapsule(onClick = { mineWidgetEditing = false })
+            }
+        }
+    }
+
+    } // 实时页面缩放盒
+
+    // ── 一镜到底浮层：歌单卡 → 歌单详情页 ──
+    val morphingPlaylist = playlistMorphTarget
+    val morphBounds = playlistMorphBounds
+    if (morphingPlaylist != null && morphBounds != null && morphBounds != Rect.Zero) {
+        val density = LocalDensity.current
+        val config = LocalConfiguration.current
+        val scrim = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.32f)
+        val pageBg = MiuixTheme.colorScheme.surface
+        // 快照层暂不录制（VibeMus 没有整页 GraphicsLayer 宿主）：MorphPageShell 在 cardSnapshot == null 时
+        // 直接从卡片矩形展开内容层，仍是卡片 → 全屏的连续形变。
+        CompositionLocalProvider(LocalMorphPageStarted provides playlistMorphStarted.value) {
+            MorphPageShell(
+                cardBounds = morphBounds,
+                cardSnapshot = null,
+                screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
+                screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
+                screenCornerRadius = with(density) { 36.dp.toPx() },
+                scrimColor = scrim,
+                pageBackground = pageBg,
+                sourceCornerRadiusDp = 24f,
+                sourceCornerSquircle = false,
+                onBackStart = { closePlaylistMorph() },
+                onBack = {
+                    playlistMorphTarget = null
+                    playlistMorphBounds = null
+                },
+                modifier = Modifier.fillMaxSize().zIndex(40f),
+            ) { _, _, onPageBack ->
+                PlaylistDetailScreen(
+                    playlistId = morphingPlaylist.id,
+                    fallbackName = morphingPlaylist.name,
+                    viewModel = viewModel,
+                    onBack = { onPageBack() },
+                    onShowMusicActions = { item, _ -> actionSheetTrigger.value = item },
+                )
+            }
+        }
+    }
+
     // 「我的」页：新建歌单弹窗（MGAide 同款居中弹窗，退场动画跑完才真正关闭）
     if (minePlaylistDialogOpen) {
         NewPlaylistSheet(
@@ -490,7 +704,71 @@ fun HomeScreen(
             onCreate = { name -> com.sennagiapp.mgaide.data.mine.MinePlaylistStore.create(context, name) },
         )
     }
+    // 「我的」页：小部件添加连底弹窗（MGAide MineWidgetAddSheet 同款：分组列表 → 分类页 → 详情页 → 飞入网格）
+    if (mineWidgetAddSheet) {
+        RootOverlay {
+            // 今日听歌数据（与「我的」页听歌记录卡同一份算法）
+            val todayHourMinutes = remember(history) { computeTodayHourMinutes(history) }
+            // 动态目录：尚未添加到当前页的歌单（已添加的不再出现，移除后自动回来 —— MGAide 2026-12-16 口径）
+            val addedIds = remember(mineWidgetLayoutRevision, mineTab.value) {
+                com.sennagiapp.mgaide.data.mine.loadMineTabWidgets(context, mineTab.value, defaultMineTabWidgets(mineTab.value))
+                    .map { it.substringBefore('#') }
+                    .toSet()
+            }
+            val playlistEntries = remember(minePlaylists, addedIds) {
+                minePlaylists.filter { it.id !in addedIds }.map { pl ->
+                    MineWidgetEntry(pl.id, pl.name, "歌单", "音乐", MgaideIcons.NotesFill)
+                }
+            }
+            MineWidgetAddSheet(
+                show = mineWidgetAddSheet,
+                onDismiss = { mineWidgetAddSheet = false },
+                onExit = {
+                    mineWidgetAddSheet = false
+                    mineWidgetEditing = false
+                },
+                // 飞行终点取**实时快照**（前置让位会改坐标）
+                addSlotBounds = { mineAddSlotBounds },
+                onWidgetAdded = { entry ->
+                    val tab = mineTab.value
+                    // 默认值必须与 MineContent 同源：用户从未保存过时读到的是出厂清单，不能是空表
+                    val cur = com.sennagiapp.mgaide.data.mine.loadMineTabWidgets(context, tab, defaultMineTabWidgets(tab))
+                    val next = insertMineWidgetInstance(cur, entry.id, mineInsertSlot?.first)
+                    // 实际插进去的实例 id（可能带 #N）：飞行卡落地时按它显形
+                    val insertedId = next.first { it.substringBefore('#') == entry.id && it !in cur }
+                    com.sennagiapp.mgaide.data.mine.saveMineTabWidgets(context, tab, next)
+                    minePendingRevealId = insertedId
+                    mineWidgetLayoutRevision++
+                },
+                onWidgetRevealed = { minePendingRevealId = null },
+                widgetCell = MineWidgetCell,
+                widgetColumns = 3,
+                todayListenHours = todayHourMinutes.sum() / 60,
+                todayHourMinutes = todayHourMinutes,
+                favoritesList = favorites,
+                extraCatalog = playlistEntries,
+            )
+        }
+    }
     } // 根 Box
+}
+
+/**
+ * 插入一份小部件并给它分配一个未被占用的实例 id；旧数据里已有的 #N 不会被复用
+ * （MGAide `insertMineWidgetInstance` 同实现）。[index] 为 null 或越界时追加到末尾。
+ */
+private fun insertMineWidgetInstance(ids: List<String>, baseId: String, index: Int?): List<String> {
+    var n = 1
+    var candidate = baseId
+    while (candidate in ids) {
+        n++
+        candidate = "$baseId#$n"
+    }
+    if (index == null || index !in ids.indices) return ids + candidate
+    return buildList {
+        addAll(ids)
+        add(index, candidate)
+    }
 }
 
 /** 首页随机推荐的换一批种子。 */
