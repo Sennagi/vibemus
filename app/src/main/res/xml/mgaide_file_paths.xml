@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="external_files" path="." />
+    <!-- 私聊文件/图片/语音落盘（filesDir/radar_chat_media）：气泡点击后经 FileProvider 打开 -->
+    <files-path name="internal_files" path="." />
+    <!-- 数据迁移包（cacheDir/mgaide_backup/MgaideBackup_*.zip）：导出后经 FileProvider
+         交给系统分享（2026-11-25 用户「能否做一个导出本质数据.zip」） -->
+    <cache-path name="cache_files" path="." />
+</paths>

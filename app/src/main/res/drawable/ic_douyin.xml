@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24.0"
+    android:viewportHeight="24.0">
+    <!-- 抖音音符 logo（单色，与 ic_bilibili 同口径：#FF000000，由 tint 上色） -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M16.6,5.82c-0.9,-0.62 -1.48,-1.6 -1.62,-2.68C14.95,2.86 14.9,2.58 14.85,2.3h-3.02v12.36c0,1.37 -1.12,2.49 -2.49,2.49s-2.49,-1.12 -2.49,-2.49s1.12,-2.49 2.49,-2.49c0.26,0 0.51,0.04 0.75,0.11V9.21c-0.25,-0.03 -0.5,-0.05 -0.75,-0.05c-3.04,0 -5.51,2.47 -5.51,5.51s2.47,5.51 5.51,5.51s5.51,-2.47 5.51,-5.51V8.6c1.09,0.78 2.42,1.24 3.85,1.24V6.82c-0.78,0 -1.51,-0.23 -2.1,-0.63z"/>
+</vector>

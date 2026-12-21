@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Town Skin Viewer</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  #skin { display: block; width: 100%; height: 100%; background: transparent; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="skin"></canvas>
+<script src="skinview3d.bundle.js"></script>
+<script>
+(function () {
+  "use strict";
+  // 官方 Mojang SkinTemplates/steve.png（64x64）直接内联进页面：默认皮肤完全离线，
+  // 页面一就绪就绘制，不联网、不依赖原生注入，也不踩 file:// 纹理的跨域问题。
+  // data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFDUlEQVR42u2a20sUURzH97G0LKMotPuWbVpslj1olJXdjCgyisowsSjzgrB0gSKyC5UF1ZNQWEEQSBQ9dHsIe+zJ/+nXfM/sb/rN4ZwZ96LOrnPgyxzP/M7Z+X7OZc96JpEISfWrFhK0YcU8knlozeJKunE4HahEqSc2nF6zSEkCgGCyb+82enyqybtCZQWAzdfVVFgBJJNJn1BWFgC49/VpwGVlD0CaxQiA5HSYEwBM5sMAdKTqygcAG9+8coHKY/XXAZhUNgDYuBSPjJL/GkzVVhAEU5tqK5XZ7cnFtHWtq/TahdSw2l0HUisr1UKIWJQBAMehDuqiDdzndsP2EZECAG1ZXaWMwOCODdXqysLf++uXUGv9MhUHIByDOijjdiSAoH3ErANQD73C7TXXuGOsFj1d4YH4OTJAEy8y9Hd0mCaeZ5z8dfp88zw1bVyiYhCLOg1ZeAqC0ybaDttHRGME1DhDeVWV26u17lRAPr2+mj7dvULfHw2q65fhQRrLXKDfIxkau3ZMCTGIRR3URR5toU38HbaPiMwUcKfBAkoun09PzrbQ2KWD1JJaqswjdeweoR93rirzyCMBCmIQizqoizZkm2H7iOgAcHrMHbbV9KijkUYv7qOn55sdc4fo250e+vUg4329/Xk6QB/6DtOws+dHDGJRB3XRBve+XARt+4hIrAF4UAzbnrY0ve07QW8uHfB+0LzqanMM7qVb+3f69LJrD90/1axiEIs6qIs21BTIToewfcSsA+Bfb2x67OoR1aPPzu2i60fSNHRwCw221Suz0O3jO+jh6V1KyCMGse9721XdN5ePutdsewxS30cwuMjtC860T5JUKpXyKbSByUn7psi5l+juDlZYGh9324GcPKbkycaN3jUSAGxb46IAYPNZzW0AzgiQ5tVnzLUpUDCAbakMQXXrOtX1UMtHn+Q9/X5L4wgl7t37r85OSrx+TYl379SCia9KXjxRpiTjIZTBFOvrV1f8ty2eY/T7XJ81FQAwmA8ASH1ob68r5PnBsxA88/xAMh6SpqW4HRnLBrkOA9Xv5wPAZjAUgOkB+SHxgBgR0qSMh0zmZRsmwDJm1gFg2PMDIC8/nAHIMls8x8GgzOsG5WiaqREgYzDvpTwjLDy8NM15LpexDEA3LepjU8Z64my+8PtDCmUyRr+fFwA2J0eAFYA0AxgSgMmYBMZTwFQnO9RNAEaHOj2DXF5UADmvAToA2ftyxZYA5BqgmZZApDkdAK4mAKo8GzPlr8G8AehzMAyA/i1girUA0HtYB2CaIkUBEHQ/cBHSvwF0AKZFS5M0ZwMQtEaEAmhtbSUoDADH9ff3++QZ4o0I957e+zYAMt6wHkhzpjkuAcgpwNcpA7AZDLsvpwiuOkBvxygA6Bsvb0HlaeKIF2EbADZpGiGzBsA0gnwQHGOhW2snRpbpPexbAB2Z1oicAMQpTnGKU5ziFKc4xSlOcYpTnOIUpzgVmgo+XC324WfJAdDO/+ceADkCpuMFiFKbApEHkOv7BfzfXt+5gpT8V7rpfYJcDz+jAsB233r6yyBsJ0mlBCDofuBJkel4vOwBFPv8fyYAFPJ+wbSf/88UANNRVy4Awo6+Ig2gkCmgA5DHWjoA+X7AlM//owLANkX0w0359od++pvX8fdMAcj3/QJ9iJsAFPQCxHSnQt8vMJ3v2wCYpkhkAOR7vG7q4aCXoMoSgG8hFAuc/grMdAD4B/kHl9da7Ne9AAAAAElFTkSuQmCC 由构建前脚本从 app/src/main/assets/steve.png 生成。
+  var DEFAULT_SKIN = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFDUlEQVR42u2a20sUURzH97G0LKMotPuWbVpslj1olJXdjCgyisowsSjzgrB0gSKyC5UF1ZNQWEEQSBQ9dHsIe+zJ/+nXfM/sb/rN4ZwZ96LOrnPgyxzP/M7Z+X7OZc96JpEISfWrFhK0YcU8knlozeJKunE4HahEqSc2nF6zSEkCgGCyb+82enyqybtCZQWAzdfVVFgBJJNJn1BWFgC49/VpwGVlD0CaxQiA5HSYEwBM5sMAdKTqygcAG9+8coHKY/XXAZhUNgDYuBSPjJL/GkzVVhAEU5tqK5XZ7cnFtHWtq/TahdSw2l0HUisr1UKIWJQBAMehDuqiDdzndsP2EZECAG1ZXaWMwOCODdXqysLf++uXUGv9MhUHIByDOijjdiSAoH3ErANQD73C7TXXuGOsFj1d4YH4OTJAEy8y9Hd0mCaeZ5z8dfp88zw1bVyiYhCLOg1ZeAqC0ybaDttHRGME1DhDeVWV26u17lRAPr2+mj7dvULfHw2q65fhQRrLXKDfIxkau3ZMCTGIRR3URR5toU38HbaPiMwUcKfBAkoun09PzrbQ2KWD1JJaqswjdeweoR93rirzyCMBCmIQizqoizZkm2H7iOgAcHrMHbbV9KijkUYv7qOn55sdc4fo250e+vUg4329/Xk6QB/6DtOws+dHDGJRB3XRBve+XARt+4hIrAF4UAzbnrY0ve07QW8uHfB+0LzqanMM7qVb+3f69LJrD90/1axiEIs6qIs21BTIToewfcSsA+Bfb2x67OoR1aPPzu2i60fSNHRwCw221Suz0O3jO+jh6V1KyCMGse9721XdN5ePutdsewxS30cwuMjtC860T5JUKpXyKbSByUn7psi5l+juDlZYGh9324GcPKbkycaN3jUSAGxb46IAYPNZzW0AzgiQ5tVnzLUpUDCAbakMQXXrOtX1UMtHn+Q9/X5L4wgl7t37r85OSrx+TYl379SCia9KXjxRpiTjIZTBFOvrV1f8ty2eY/T7XJ81FQAwmA8ASH1ob68r5PnBsxA88/xAMh6SpqW4HRnLBrkOA9Xv5wPAZjAUgOkB+SHxgBgR0qSMh0zmZRsmwDJm1gFg2PMDIC8/nAHIMls8x8GgzOsG5WiaqREgYzDvpTwjLDy8NM15LpexDEA3LepjU8Z64my+8PtDCmUyRr+fFwA2J0eAFYA0AxgSgMmYBMZTwFQnO9RNAEaHOj2DXF5UADmvAToA2ftyxZYA5BqgmZZApDkdAK4mAKo8GzPlr8G8AehzMAyA/i1girUA0HtYB2CaIkUBEHQ/cBHSvwF0AKZFS5M0ZwMQtEaEAmhtbSUoDADH9ff3++QZ4o0I957e+zYAMt6wHkhzpjkuAcgpwNcpA7AZDLsvpwiuOkBvxygA6Bsvb0HlaeKIF2EbADZpGiGzBsA0gnwQHGOhW2snRpbpPexbAB2Z1oicAMQpTnGKU5ziFKc4xSlOcYpTnOIUpzgVmgo+XC324WfJAdDO/+ceADkCpuMFiFKbApEHkOv7BfzfXt+5gpT8V7rpfYJcDz+jAsB233r6yyBsJ0mlBCDofuBJkel4vOwBFPv8fyYAFPJ+wbSf/88UANNRVy4Awo6+Ig2gkCmgA5DHWjoA+X7AlM//owLANkX0w0359od++pvX8fdMAcj3/QJ9iJsAFPQCxHSnQt8vMJ3v2wCYpkhkAOR7vG7q4aCXoMoSgG8hFAuc/grMdAD4B/kHl9da7Ne9AAAAAElFTkSuQmCC";
+  var canvas = document.getElementById("skin");
+  var viewer = null;
+  var pendingSkin = DEFAULT_SKIN, pendingModel = "default", pendingAnimation = "walk";
+  var skinToken = 0;
+
+  function log(msg) {
+    try { console.log("[TownSkin] " + msg); } catch (e) {}
+  }
+  window.addEventListener("error", function (e) { log("error: " + (e.message || e)); });
+  window.addEventListener("unhandledrejection", function (e) {
+    log("rejection: " + ((e.reason && e.reason.message) || e.reason));
+  });
+
+  // 官方 API：loadSkin 的 model 取 "default"（宽手臂）/ "slim"（窄手臂）。
+  // 2026-11-14 用户口径「把自动识别性别去掉吧，一直没生效」：不再用 auto-detect（连之前
+  // 这层本地像素判定也一并撤掉），模型只由原生侧的「皮肤性别」选项直接给定。
+  // 动画类均来自 skinview3d 导出：Walking / Running / Idle / Flying / Swim / Crouch / Wave / Hit。
+  function makeAnimation(name) {
+    var a;
+    switch (name) {
+      case "walk": a = new skinview3d.WalkingAnimation(); a.headBobbing = true; break;
+      case "run": a = new skinview3d.RunningAnimation(); break;
+      case "idle": a = new skinview3d.IdleAnimation(); break;
+      case "fly": a = new skinview3d.FlyingAnimation(); break;
+      case "swim": a = new skinview3d.SwimAnimation(); break;
+      case "crouch": a = new skinview3d.CrouchAnimation(); break;
+      case "wave": a = new skinview3d.WaveAnimation(); break;
+      case "hit": a = new skinview3d.HitAnimation(); break;
+      default: return null;
+    }
+    a.speed = (name === "walk" || name === "run") ? 0.8 : 1.0;
+    return a;
+  }
+
+  // skinview3d.loadSkin(string) 内部用 <img crossOrigin="anonymous"> 加载，再对 canvas 做 getImageData。
+  // 在 file:// 的 opaque origin 下这条路径会加载失败或污染 canvas（SecurityError），纹理建不起来，
+  // 整个模型就是一片空白。这里把 data URL 解成 Blob → ImageBitmap 再交给 loadSkin（官方支持的入参），
+  // 全程不经过跨域图片，也不 taint canvas。导入皮肤走同一条路径。
+  function decodeSkin(dataUrl) {
+    if (typeof dataUrl !== "string") return Promise.reject(new Error("skin is not a data URL"));
+    var comma = dataUrl.indexOf(",");
+    if (comma < 0) return Promise.reject(new Error("bad data URL"));
+    var mime = /^data:([^;]+)/.exec(dataUrl.slice(0, comma));
+    var binary = atob(dataUrl.slice(comma + 1));
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    var blob = new Blob([bytes], { type: mime ? mime[1] : "image/png" });
+    if (typeof createImageBitmap !== "function") {
+      return Promise.reject(new Error("createImageBitmap unsupported"));
+    }
+    return createImageBitmap(blob);
+  }
+
+  // 通知原生：模型已经真正画出来了，可以撤掉骨架并播放出场回弹。
+  // 失败路径也要通知，避免首页骨架因为一张坏图永久挂着。
+  function notifySkinLoaded() {
+    try {
+      if (window.Android && window.Android.onSkinLoaded) window.Android.onSkinLoaded();
+    } catch (e) {}
+  }
+
+  function applySettings() {
+    if (!viewer) return;
+    viewer.animation = makeAnimation(pendingAnimation);
+    var token = ++skinToken;
+    decodeSkin(pendingSkin).then(function (bitmap) {
+      if (!viewer || token !== skinToken) { if (bitmap.close) bitmap.close(); return; }
+      try {
+        viewer.loadSkin(bitmap, { model: pendingModel });
+        log("skin ok " + bitmap.width + "x" + bitmap.height + " model=" + pendingModel);
+      } catch (e) {
+        log("loadSkin failed: " + ((e && e.message) || e));
+      } finally {
+        if (bitmap.close) bitmap.close();
+      }
+      notifySkinLoaded();
+    }).catch(function (e) {
+      log("decode failed: " + ((e && e.message) || e));
+      notifySkinLoaded();
+    });
+  }
+
+  function init() {
+    if (viewer) return;
+    try {
+      viewer = new skinview3d.SkinViewer({
+        canvas: canvas,
+        width: Math.max(1, window.innerWidth),
+        height: Math.max(1, window.innerHeight),
+        zoom: 0.95,
+        // 关掉 OrbitControls：它把竖直旋转夹在 0..π，且竖直拖动会被外层列表抢走。
+        // 改由原生 Compose 手势直接累加 playerWrapper.rotation，两个方向都不夹紧，可连续转满 360°。
+        enableControls: false,
+        preserveDrawingBuffer: false
+      });
+      // 透明背景：不铺场景底色，直接露出页面底色
+      viewer.background = null;
+      log("viewer ready " + canvas.width + "x" + canvas.height);
+      applySettings();
+      if (window.Android && window.Android.onReady) window.Android.onReady();
+    } catch (e) {
+      log("init failed: " + ((e && e.stack) || e));
+    }
+  }
+
+  // 原生侧注入皮肤 / 模型 / 动作（data URL）。空值不覆盖已显示的默认皮肤。
+  window.applyTownSkin = function (dataUrl, model, animation) {
+    if (dataUrl) pendingSkin = dataUrl;
+    pendingModel = model || "default";
+    pendingAnimation = animation || "walk";
+    applySettings();
+  };
+
+  // 原生手势调用：水平拖 → 绕 Y 轴，竖直拖 → 绕 X 轴，数值不夹紧，支持任意 360° 翻转。
+  // 手势本身由 Compose 层消费，模型区域不会带动 LazyColumn 上下滚动；页面空白处仍正常滚动。
+  window.rotateTownSkin = function (dx, dy) {
+    if (!viewer) return;
+    viewer.playerWrapper.rotation.y += dx * 0.01;
+    viewer.playerWrapper.rotation.x += dy * 0.01;
+  };
+
+  window.addEventListener("resize", function () {
+    if (viewer) viewer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
+  });
+
+  log("script ready, skinview3d=" + (typeof skinview3d));
+  if (document.readyState === "complete") requestAnimationFrame(init);
+  else window.addEventListener("load", function () { requestAnimationFrame(init); });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HyperOS/小米系：小部件圆角按系统规范 24dp。圆角必须由宿主真实尺寸决定，
+     烘进位图会被 fitXY 拉伸放大（小部件实际尺寸约为 OPTION_MIN_* 的 1.4 倍）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#00000000" />
+    <corners android:radius="24dp" />
+</shape>

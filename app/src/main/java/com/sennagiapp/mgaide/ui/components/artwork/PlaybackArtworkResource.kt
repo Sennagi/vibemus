@@ -1,0 +1,296 @@
+package com.sennagiapp.mgaide.ui.components.artwork
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import com.sennagiapp.mgaide.ui.components.artwork.PLACEHOLDER_ARTWORK_RES_ID
+import com.sennagiapp.mgaide.ui.components.artwork.createArtworkCacheKey
+import com.sennagiapp.mgaide.ui.components.artwork.getArtworkBitmapFromMemoryCache
+import com.sennagiapp.mgaide.ui.components.artwork.loadArtworkBitmap
+import com.sennagiapp.mgaide.ui.components.artwork.loadArtworkBitmapFromCache
+import com.sennagiapp.mgaide.ui.components.artwork.loadCachedArtworkDerivative
+import com.sennagiapp.mgaide.ui.components.artwork.loadPlaceholderArtworkBitmap
+import com.sennagiapp.mgaide.ui.components.artwork.normalizeArtworkTargetSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+internal data class PlaybackArtworkResource(
+    val cacheKey: String,
+    val blurredCacheKey: String,
+    val artwork: Bitmap?,
+    val blurredArtwork: Bitmap?,
+    val backgroundColor: Color,
+    val isLoading: Boolean,
+    val isArtworkReady: Boolean = !isLoading,
+)
+
+@Composable
+internal fun rememberPlaybackArtworkResource(
+    contentUri: String,
+    dateModifiedEpochSeconds: Long,
+    fileSizeBytes: Long,
+    requestSize: Dp,
+    prioritizeBlurredBackground: Boolean,
+): PlaybackArtworkResource {
+    val context = LocalContext.current.applicationContext
+    val targetSizePx = normalizeArtworkTargetSize(
+        with(LocalDensity.current) { requestSize.roundToPx() },
+    )
+    val placeholderArtworkResId = PLACEHOLDER_ARTWORK_RES_ID
+    val cacheKey = remember(contentUri, dateModifiedEpochSeconds, fileSizeBytes, targetSizePx) {
+        createArtworkCacheKey(
+            contentUri = contentUri,
+            dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+            fileSizeBytes = fileSizeBytes,
+            targetSizePx = targetSizePx,
+        )
+    }
+    val blurredCacheKey = remember(contentUri, dateModifiedEpochSeconds, fileSizeBytes) {
+        createBlurredArtworkLayerKey(
+            contentUri = contentUri,
+            dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+            fileSizeBytes = fileSizeBytes,
+        )
+    }
+    val cachedArtwork = remember(cacheKey) {
+        getArtworkBitmapFromMemoryCache(cacheKey)
+    }
+    val cachedBlurredArtwork = remember(
+        blurredCacheKey,
+        placeholderArtworkResId,
+        prioritizeBlurredBackground,
+    ) {
+        if (!prioritizeBlurredBackground) {
+            null
+        } else {
+            getArtworkBitmapFromMemoryCache(blurredCacheKey)
+                ?.let { blurredCacheKey to it }
+                ?: "$blurredCacheKey-placeholder-v5-$placeholderArtworkResId".let { placeholderKey ->
+                    getArtworkBitmapFromMemoryCache(placeholderKey)?.let { placeholderKey to it }
+                }
+        }
+    }
+    val request = remember(cacheKey, blurredCacheKey, placeholderArtworkResId, prioritizeBlurredBackground) {
+        Any()
+    }
+    val currentRequest by rememberUpdatedState(request)
+    var resource by remember {
+        mutableStateOf(
+            PlaybackArtworkResource(
+                cacheKey = cacheKey,
+                blurredCacheKey = cachedBlurredArtwork?.first ?: blurredCacheKey,
+                artwork = cachedArtwork,
+                blurredArtwork = cachedBlurredArtwork?.second,
+                backgroundColor = PlaybackArtworkFallbackColor,
+                isLoading = contentUri.isNotBlank(),
+            ),
+        )
+    }
+
+    LaunchedEffect(request) {
+        resource = resource.copy(isLoading = true)
+        if (prioritizeBlurredBackground &&
+            resource.cacheKey == cacheKey && resource.blurredArtwork == null
+        ) {
+            loadFirstPlaybackBackground(
+                context = context,
+                contentUri = contentUri,
+                dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+                fileSizeBytes = fileSizeBytes,
+                placeholderArtworkResId = placeholderArtworkResId,
+                cachedArtwork = resource.artwork,
+            )?.let { (layerKey, bitmap) ->
+                currentCoroutineContext().ensureActive()
+                if (currentRequest !== request) return@LaunchedEffect
+                resource = resource.copy(
+                    blurredCacheKey = layerKey,
+                    blurredArtwork = bitmap,
+                )
+            }
+        }
+        val loaded = loadPlaybackArtworkResource(
+            context = context,
+            contentUri = contentUri,
+            dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+            fileSizeBytes = fileSizeBytes,
+            targetSizePx = targetSizePx,
+            placeholderArtworkResId = placeholderArtworkResId,
+            includeBlurredArtwork = prioritizeBlurredBackground,
+        )
+        currentCoroutineContext().ensureActive()
+        if (currentRequest === request) resource = loaded
+    }
+
+    return resource.copy(
+        isLoading = resource.isLoading || resource.cacheKey != cacheKey,
+        isArtworkReady = resource.cacheKey == cacheKey &&
+            (resource.artwork != null || !resource.isLoading),
+    )
+}
+
+internal suspend fun prefetchPlaybackBackground(
+    context: Context,
+    contentUri: String,
+    dateModifiedEpochSeconds: Long,
+    fileSizeBytes: Long,
+    placeholderArtworkResId: Int,
+) {
+    loadFirstPlaybackBackground(
+        context = context.applicationContext,
+        contentUri = contentUri,
+        dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+        fileSizeBytes = fileSizeBytes,
+        placeholderArtworkResId = placeholderArtworkResId,
+    )
+}
+
+private suspend fun loadFirstPlaybackBackground(
+    context: Context,
+    contentUri: String,
+    dateModifiedEpochSeconds: Long,
+    fileSizeBytes: Long,
+    placeholderArtworkResId: Int,
+    cachedArtwork: Bitmap? = null,
+): Pair<String, Bitmap>? {
+    val blurredCacheKey = createBlurredArtworkLayerKey(
+        contentUri = contentUri,
+        dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+        fileSizeBytes = fileSizeBytes,
+    )
+    loadArtworkBitmapFromCache(context, blurredCacheKey)?.let {
+        return blurredCacheKey to it
+    }
+    val placeholderKey = "$blurredCacheKey-placeholder-v5-$placeholderArtworkResId"
+    loadArtworkBitmapFromCache(context, placeholderKey)?.let {
+        return placeholderKey to it
+    }
+
+    val embeddedArtwork = cachedArtwork ?: loadArtworkBitmap(
+        context = context,
+        contentUri = contentUri,
+        dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+        fileSizeBytes = fileSizeBytes,
+        targetSizePx = PLAYBACK_BACKGROUND_BLUR_SIZE_PX,
+        foreground = true,
+    )
+    val artwork = embeddedArtwork ?: loadPlaceholderArtwork(
+        context = context,
+        drawableResId = placeholderArtworkResId,
+        targetSizePx = PLAYBACK_BACKGROUND_BLUR_SIZE_PX,
+    )
+    val layerKey = if (embeddedArtwork == null) placeholderKey else blurredCacheKey
+    val blurredArtwork = artwork?.let { source ->
+        loadCachedArtworkDerivative(
+            context = context,
+            cacheKey = layerKey,
+        ) {
+            createBlurredArtwork(source)
+        }
+    }
+    return blurredArtwork?.let { layerKey to it }
+}
+
+internal suspend fun prefetchPlaybackArtworkResource(
+    context: Context,
+    contentUri: String,
+    dateModifiedEpochSeconds: Long,
+    fileSizeBytes: Long,
+    targetSizePx: Int,
+    placeholderArtworkResId: Int,
+    includeBlurredArtwork: Boolean,
+): PlaybackArtworkResource = loadPlaybackArtworkResource(
+    context = context.applicationContext,
+    contentUri = contentUri,
+    dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+    fileSizeBytes = fileSizeBytes,
+    targetSizePx = targetSizePx,
+    placeholderArtworkResId = placeholderArtworkResId,
+    includeBlurredArtwork = includeBlurredArtwork,
+)
+
+private suspend fun loadPlaybackArtworkResource(
+    context: Context,
+    contentUri: String,
+    dateModifiedEpochSeconds: Long,
+    fileSizeBytes: Long,
+    targetSizePx: Int,
+    placeholderArtworkResId: Int,
+    includeBlurredArtwork: Boolean,
+): PlaybackArtworkResource {
+    val normalizedTargetSizePx = normalizeArtworkTargetSize(targetSizePx)
+    val cacheKey = createArtworkCacheKey(
+        contentUri = contentUri,
+        dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+        fileSizeBytes = fileSizeBytes,
+        targetSizePx = normalizedTargetSizePx,
+    )
+    val baseBlurredCacheKey = createBlurredArtworkLayerKey(
+        contentUri = contentUri,
+        dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+        fileSizeBytes = fileSizeBytes,
+    )
+    val embeddedArtwork = loadArtworkBitmap(
+        context = context,
+        contentUri = contentUri,
+        dateModifiedEpochSeconds = dateModifiedEpochSeconds,
+        fileSizeBytes = fileSizeBytes,
+        targetSizePx = normalizedTargetSizePx,
+        foreground = true,
+    )
+    val usesPlaceholderArtwork = embeddedArtwork == null
+    val artwork = embeddedArtwork ?: loadPlaceholderArtwork(
+        context = context,
+        drawableResId = placeholderArtworkResId,
+        targetSizePx = normalizedTargetSizePx,
+    )
+    val blurredCacheKey = if (usesPlaceholderArtwork) {
+        "$baseBlurredCacheKey-placeholder-v5-$placeholderArtworkResId"
+    } else {
+        baseBlurredCacheKey
+    }
+    val backgroundColor = withContext(Dispatchers.Default) {
+        dynamicFlowBackgroundColor(artwork)
+    }
+    val blurredArtwork = artwork?.takeIf { includeBlurredArtwork }?.let { source ->
+        loadCachedArtworkDerivative(
+            context = context,
+            cacheKey = blurredCacheKey,
+        ) {
+            createBlurredArtwork(source)
+        }
+    }
+    return PlaybackArtworkResource(
+        cacheKey = cacheKey,
+        blurredCacheKey = blurredCacheKey,
+        artwork = artwork,
+        blurredArtwork = blurredArtwork,
+        backgroundColor = backgroundColor,
+        isLoading = false,
+    )
+}
+
+private suspend fun loadPlaceholderArtwork(
+    context: Context,
+    drawableResId: Int,
+    targetSizePx: Int,
+): Bitmap? = withContext(Dispatchers.IO) {
+    loadPlaceholderArtworkBitmap(
+        context = context,
+        drawableResId = drawableResId,
+        targetSizePx = targetSizePx,
+    )
+}
+
+private val PlaybackArtworkFallbackColor = Color(0xFF242424)

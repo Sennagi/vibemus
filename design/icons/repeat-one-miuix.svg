@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 1290 1290" fill="none">
+  <title>单曲循环 - Miuix Regular 风格</title>
+  <g stroke="#000" stroke-width="78" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M232 504V459C232 344 325 251 440 251H1000"/>
+    <path d="M887 137L1001 251L887 365"/>
+    <path d="M1058 786V831C1058 946 965 1039 850 1039H290"/>
+    <path d="M403 925L289 1039L403 1153"/>
+  </g>
+  <path fill="#000" d="M603 507C603 488 618 473 637 473H674C693 473 708 488 708 507V794C708 815 691 832 670 832H647C626 832 609 815 609 794V564H573C552 564 535 547 535 526V511C535 490 552 473 573 473H603V507Z"/>
+</svg>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HyperOS/小米系 · 紧凑规格（2×1）：圆角 18dp。
+     紧凑卡片比 4×2 标准版矮得多，沿用 24dp 在视觉上占比过大，故单独降一档。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#00000000" />
+    <corners android:radius="18dp" />
+</shape>

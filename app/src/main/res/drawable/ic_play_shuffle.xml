@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 随机播放 - miuix Regular 风格 (参照 Replace 图标视觉语言, viewBox 1290) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1290"
+    android:viewportHeight="1290">
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="78"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M184,354 L327,354 C414,354 470,392 520,466 L770,837 C820,911 876,949 963,949 L1065,949"/>
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="78"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M949,835 L1065,949 L949,1063"/>
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="78"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M184,936 L327,936 C414,936 470,898 520,824 L770,453 C820,379 876,341 963,341 L1065,341"/>
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="78"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M949,227 L1065,341 L949,455"/>
+</vector>

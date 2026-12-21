@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 非小米：壁纸层圆角裁切。背景本身透明，只给 ImageView 提供 outline，
+     配合 setClipToOutline 按宿主真实尺寸裁 20dp 圆角（对齐 Nexio 课程表）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#00000000" />
+    <corners android:radius="20dp" />
+</shape>

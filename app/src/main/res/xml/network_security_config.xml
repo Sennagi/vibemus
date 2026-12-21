@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- Legacy cloud-sync endpoint. Remove this exception after the service moves to HTTPS. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">205.198.64.135</domain>
+        <!-- 网易云播客音频 CDN：outer/url 302 后为 http 直链 -->
+        <domain includeSubdomains="true">music.126.net</domain>
+    </domain-config>
+</network-security-config>

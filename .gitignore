@@ -1,0 +1,67 @@
+# ── IDE ──────────────────────────────────────────────
+.idea/
+*.iml
+.vscode/
+
+# ── Gradle ─────────────────────────────────────────────
+.gradle/
+# Gradle 9 daemon JVM 自动升级生成的文件（本机构建环境固定使用 JDK 17）
+gradle/gradle-daemon-jvm.properties
+# 沙箱/离线环境下将 GRADLE_USER_HOME / ANDROID_USER_HOME 指向项目内目录（见 README）
+.gradle-user-home/
+.android/
+.android-sdk-local/
+local.properties
+
+# ── 构建产物 ───────────────────────────────────────────
+build/
+app/build/
+miuix-nav/build/
+captures/
+output-metadata.json
+baselineProfiles/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+
+# ── Android ────────────────────────────────────────────
+*.apk
+*.aab
+*.keystore
+*.jks
+*.dm
+
+# ── 日志与临时文件 ─────────────────────────────────────
+*.log
+hs_err_pid*.log
+replay_pid*.log
+temp_*.kt
+temp_*.html
+
+# ── 其他 ───────────────────────────────────────────────
+.DS_Store
+backups/
+
+# ── 本地构建/临时产物 ───────────────────────────
+.mgaide-build2/
+
+# ── Debug artifacts at repo root (screenshots / UIA dumps / logs) ──
+# Root-level captures must not be committed (previously dozens leaked in).
+/[a-z]*.png
+/[a-z]*_*.png
+/[a-z]*.xml
+/*.log
+/*.txt
+crash_log.txt
+anr_latest.txt
+# 本地工作文件（不入库）
+.scratch_glow/
+.tmp_aar/
+.tmp_*.py
+design/*.patch
+emotes.json
+mgicon*.svg
+mgicon_solid_verify.pdf
+
+# 本机 adb 连接指南（含内网 IP / 设备序列号 / 本机路径，仅本地保留）
+docs/adb-*指南.md

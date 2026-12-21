@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 1290 1290" fill="none">
+  <title>随机播放 - Miuix Regular 风格</title>
+  <g stroke="#000" stroke-width="78" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M184 354H327C414 354 470 392 520 466L770 837C820 911 876 949 963 949H1065"/>
+    <path d="M949 835L1065 949L949 1063"/>
+    <path d="M184 936H327C414 936 470 898 520 824L770 453C820 379 876 341 963 341H1065"/>
+    <path d="M949 227L1065 341L949 455"/>
+  </g>
+</svg>

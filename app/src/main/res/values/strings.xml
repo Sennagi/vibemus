@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">MG Aide</string>
+    <string name="town_assistant_shortcut_short">小镇助手</string>
+    <string name="town_assistant_shortcut_long">打开小镇助手</string>
+    <string name="servicedesc">MG Aide Card Service</string>
+    <string name="aiddescription">MG Aide Identity Exchange</string>
+    <!-- 2026-12-12 用户「小部件只留下"MG Aide音乐"和"MG Aide快捷…"(2×2那个)就行了。
+         然后这俩都关系是手机和平板专用是关系。所以小部件页里，要坚持是手机还是大屏去显示对应的小部件。
+         然后名称改一下，手机的叫"播放控制"平板的叫"播放控制(Pad)"」——
+         精简为两个：手机 4×2 / 平板 2×1。名称不再带「MG Aide」前缀，由系统在小部件选择器里
+         自动按应用分组显示。 -->
+    <string name="widget_music_name">播放控制</string>
+    <string name="widget_music_player_pad_name">播放控制(Pad)</string>
+    <string name="widget_cover_desc">封面</string>
+    <string name="widget_play_pause_desc">播放/暂停</string>
+    <string name="widget_next_desc">下一首</string>
+    <string name="widget_prev_desc">上一首</string>
+</resources>

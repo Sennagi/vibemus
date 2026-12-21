@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 单曲循环 - miuix Regular 风格 (参照 Replace 图标视觉语言, viewBox 1290) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1290"
+    android:viewportHeight="1290">
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="78"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M232,504 L232,459 C232,344 325,251 440,251 L1000,251"/>
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="78"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M887,137 L1001,251 L887,365"/>
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="78"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M1058,786 L1058,831 C1058,946 965,1039 850,1039 L290,1039"/>
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="78"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M403,925 L289,1039 L403,1153"/>
+    <!-- "1" 数字指示 -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M603,507 C603,488 618,473 637,473 L674,473 C693,473 708,488 708,507 L708,794 C708,815 691,832 670,832 L647,832 C626,832 609,815 609,794 L609,564 L573,564 C552,564 535,547 535,526 L535,511 C535,490 552,473 573,473 L603,473 Z"/>
+</vector>

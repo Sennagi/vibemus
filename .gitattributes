@@ -1,0 +1,38 @@
+# 换行符显式约定。
+#
+# 背景：本机 core.autocrlf = true，Git 会在检出时把文本文件写成 CRLF。
+# 对 Kotlin / 配置无害，但 shell 脚本被写成 CRLF 后 bash 会报
+# `$'\r': command not found`，CI 上的 check_rules.sh 会直接挂掉。
+#
+# .editorconfig 声明了 LF，但 .editorconfig 只是编辑器约定，
+# Git 检出行为得由这里约束 —— 两者都要有才算显式。
+
+* text=auto eol=lf
+
+# 明确按文本处理的
+*.kt    text eol=lf
+*.kts   text eol=lf
+*.java  text eol=lf
+*.xml   text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.toml  text eol=lf
+*.json  text eol=lf
+*.pro   text eol=lf
+*.sh    text eol=lf
+*.bat   text eol=crlf
+
+# 二进制，不做换行转换也不做 diff
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.webp  binary
+*.gif   binary
+*.ttf   binary
+*.otf   binary
+*.so    binary
+*.aar   binary
+*.jar   binary
+*.apk   binary
+*.zip   binary
