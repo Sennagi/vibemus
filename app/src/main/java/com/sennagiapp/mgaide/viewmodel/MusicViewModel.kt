@@ -168,6 +168,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         favorites.ensureFavoritesLoaded()
         history.ensurePlaybackHistoryLoaded()
+
+        // 恢复上次退出前正在播放的歌曲、播放列表和进度（暂停状态），首次启动无数据则保持 null。
+        // 必须在 observePlayback() 之前：后者会 collect currentSong 并把非空值写回 SP，
+        // 顺序反了会把 null 之前读到的旧值覆盖掉。
+        playback.restoreSession()
         playback.observePlayback()
     }
 
