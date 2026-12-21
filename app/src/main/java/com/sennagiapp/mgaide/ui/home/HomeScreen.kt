@@ -215,6 +215,11 @@ fun HomeScreen(
     // ── 「我的」页分区状态 ──
     val mineTab = MineTabState.selected
     var minePlaylistDialogOpen by rememberSaveable { mutableStateOf(false) }
+    // 我的歌单：MinePlaylistStore.revision 驱动实时读（新建 / 添加到 / 移除后自动刷新）
+    val minePlaylistRevision by com.sennagiapp.mgaide.data.mine.MinePlaylistStore.revision.collectAsState()
+    val minePlaylists = remember(minePlaylistRevision) {
+        com.sennagiapp.mgaide.data.mine.MinePlaylistStore.load(context)
+    }
 
     // 根 Box：MgListPage 与搜索浮层是兄弟节点，浮层盖在最上（MGAide 同款：zIndex 21f）
     Box(modifier = Modifier.fillMaxSize()) {
@@ -370,7 +375,10 @@ fun HomeScreen(
                 library = library,
                 favorites = favorites,
                 history = history,
-                playlists = emptyList(),
+                playlists = minePlaylists,
+                onOpenPlaylist = { playlist ->
+                    navController?.push(Route.PlaylistDetail(playlist.id, playlist.name))
+                },
                 onOpenHistory = { viewModel.setSelectedBottomTabIndex(TAB_LIBRARY) },
                 onOpenFavorites = { viewModel.setSelectedBottomTabIndex(TAB_LIBRARY) },
                 onOpenLibrary = { viewModel.setSelectedBottomTabIndex(TAB_LIBRARY) },
@@ -474,9 +482,13 @@ fun HomeScreen(
         },
     )
 
-    // 「我的」页：新建歌单弹窗（占位，后续接歌单数据层）
+    // 「我的」页：新建歌单弹窗（MGAide 同款居中弹窗，退场动画跑完才真正关闭）
     if (minePlaylistDialogOpen) {
-        NewPlaylistPlaceholderDialog(onDismiss = { minePlaylistDialogOpen = false })
+        NewPlaylistSheet(
+            existingNames = com.sennagiapp.mgaide.data.mine.MinePlaylistStore.existingNamesForSheet(context),
+            onDismissRequest = { minePlaylistDialogOpen = false },
+            onCreate = { name -> com.sennagiapp.mgaide.data.mine.MinePlaylistStore.create(context, name) },
+        )
     }
     } // 根 Box
 }
@@ -633,47 +645,6 @@ private fun EmptyHint(text: String) {
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
     )
-}
-
-/** 新建歌单占位弹窗（歌单数据层接入前先给一个可关闭的提示）。 */
-@Composable
-private fun NewPlaylistPlaceholderDialog(onDismiss: () -> Unit) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        androidx.compose.foundation.layout.Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .padding(24.dp),
-        ) {
-            Text(
-                text = tr("新建歌单", ja = "新規プレイリスト", en = "New playlist", hk = "新建歌單"),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = MiuixTheme.colorScheme.onBackground,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = tr("歌单功能即将上线", ja = "プレイリスト機能は近日公開", en = "Playlists are coming soon", hk = "歌單功能即將上線"),
-                fontSize = 14.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            )
-            Spacer(Modifier.height(20.dp))
-            Text(
-                text = tr("知道了", ja = "OK", en = "Got it", hk = "知道了"),
-                color = MiuixTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    )
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-        }
-    }
 }
 
 private const val KEY_SORT_MODE = "library_sort_mode"

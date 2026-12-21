@@ -25,9 +25,9 @@ import com.sennagiapp.mgaide.ui.i18n.tr
 /**
  * 歌曲详情弹窗的**全局宿主**（挂在 NavGraph 根 Box，渲染在播放界面之上）。
  *
- * 本地播放器版：只保留「播放 / 下一首 / 收藏 / 分享」。
- * 原版的下载、添加到歌单、冷藏、查看封面（媒体查看器）均随在线功能删除；
- * 分享直接用 MediaStore 的 content URI，不走下载。
+ * 本地播放器版：保留「播放 / 下一首 / 收藏 / 添加到歌单 / 分享」。
+ * 原版的下载、冷藏、查看封面（媒体查看器）随在线功能删除；
+ * 「添加到歌单」走本地歌单（MinePlaylistStore）；分享直接用 MediaStore 的 content URI。
  *
  * 弹窗走 `renderInComposition = true`（不开 Dialog 窗口），层级由 NavGraph 的 zIndex(5f) 保证：
  * 弹窗 > 播放界面（4f）> 过渡合成器（4.2f）> 页面。
@@ -44,6 +44,8 @@ internal fun MusicActionSheetOverlay(
     var item by remember { mutableStateOf<MusicItem?>(null) }
     // 供"下一首"用的列表：缺省就单曲
     var playlist by remember { mutableStateOf<List<MusicItem>>(emptyList()) }
+    // 「添加到歌单」底部弹窗开关
+    var addToPlaylistOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(trigger.value) {
         val t = trigger.value
@@ -83,6 +85,11 @@ internal fun MusicActionSheetOverlay(
                 Toast.makeText(context, tr("已加入下一首", ja = "次に再生に追加しました", en = "Added to play next", hk = "已加入下一首"), Toast.LENGTH_SHORT).show()
                 item = null
             },
+            // 「添加到歌单」：先收起歌曲详情弹窗，再弹歌单选择（MGAide 同款：弹窗套弹窗）
+            onAddToPlaylistSheetClick = {
+                item = null
+                addToPlaylistOpen = true
+            },
             onFavoriteClick = { viewModel.toggleFavorite(target) },
             onShareClick = {
                 val raw = target.url?.trim().orEmpty()
@@ -106,6 +113,16 @@ internal fun MusicActionSheetOverlay(
             },
             onShareCancelClick = {},
         )
+    }
+
+    // 「添加到歌单」底部弹窗（歌曲详情弹窗已收起后弹出，退场动画不冲突）
+    if (addToPlaylistOpen) {
+        com.sennagiapp.mgaide.ui.components.RootOverlay {
+            AddToPlaylistSheet(
+                songs = listOf(target),
+                onDismissRequest = { addToPlaylistOpen = false },
+            )
+        }
     }
 }
 

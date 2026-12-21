@@ -252,6 +252,15 @@ fun MgaideNavHost() {
                                 com.sennagiapp.mgaide.ui.home.LibraryGroupNotFound(onBack = { navController.pop() })
                             }
                         }
+                        entry<Route.PlaylistDetail> { route ->
+                            com.sennagiapp.mgaide.ui.home.PlaylistDetailScreen(
+                                playlistId = route.id,
+                                fallbackName = route.fallbackName,
+                                viewModel = viewModel,
+                                onBack = { navController.pop() },
+                                onShowMusicActions = { item, _ -> musicActionSheetTrigger.value = item },
+                            )
+                        }
                         entry<Route.Settings> { com.sennagiapp.mgaide.ui.settings.SettingsScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsTheme> { com.sennagiapp.mgaide.ui.settings.SettingsThemeScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsAudio> { com.sennagiapp.mgaide.ui.settings.SettingsAudioScreen(onBack = { navController.pop() }) }

@@ -149,7 +149,8 @@ internal fun LazyListScope.mineContent(
     library: List<MusicItem>,
     favorites: List<MusicItem>,
     history: List<com.sennagiapp.mgaide.data.model.PlaybackRecord>,
-    playlists: List<Pair<String, List<MusicItem>>>,
+    playlists: List<com.sennagiapp.mgaide.data.mine.MinePlaylist>,
+    onOpenPlaylist: (playlist: com.sennagiapp.mgaide.data.mine.MinePlaylist) -> Unit = {},
     onOpenHistory: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenLibrary: () -> Unit,
@@ -189,13 +190,13 @@ MineWidgetGrid(
                                 onClick = onOpenHistory,
                             )
                         }
-                        playlists.forEach { (name, songs) ->
+                        playlists.forEach { playlist ->
                             add {
                                 MineFavoritesWidgetCard(
-                                    favoritesList = songs,
+                                    favoritesList = playlist.songs,
                                     fallbackCovers = emptyList(),
-                                    title = name,
-                                    onClick = {},
+                                    title = playlist.name,
+                                    onClick = { onOpenPlaylist(playlist) },
                                 )
                             }
                         }

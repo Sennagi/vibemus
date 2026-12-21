@@ -34,6 +34,12 @@ sealed interface Route : top.yukonga.miuix.kmp.nav.core.NavKey {
     @Serializable
     data class LibraryArtistDetail(val name: String) : Route
 
+    // ── 歌单 ──────────────────────────────────────────────────────────────
+
+    /** 歌单详情（按 [com.sennagiapp.mgaide.data.mine.MinePlaylistStore] 里的 id 定位） */
+    @Serializable
+    data class PlaylistDetail(val id: String, val fallbackName: String) : Route
+
     // ── Settings ──────────────────────────────────────────────────────────
 
     @Serializable
