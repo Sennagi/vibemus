@@ -356,6 +356,14 @@ fun MgListPage(
      * 顶栏磨砂不会采到一张「没动过」的旧图（首页同一处也是这个顺序）。
      */
     contentTransitionModifier: Modifier = Modifier,
+    /**
+     * 盖在列表内容之上、顶栏与悬浮底栏之下的覆盖层（2026-12-22）。
+     *
+     * 用途：「我的」页小部件编辑态的背景压暗（MGAide MineScreen `editDim` 同口径）——
+     * 只压暗页面底色 + 头图 + 卡片网格，顶栏 / 编辑态的完成胶囊不跟着变暗。
+     * 层级 1.5f：高于内容盒（1f），低于 floatingBottomContent（2f）。
+     */
+    contentOverlay: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -390,6 +398,7 @@ fun MgListPage(
             topBarContentModifier = topBarContentModifier,
             titleCrossfadeKey = titleCrossfadeKey,
             contentTransitionModifier = contentTransitionModifier,
+            contentOverlay = contentOverlay,
             content = content,
         )
     }
@@ -428,6 +437,7 @@ private fun MgListPageBody(
     topBarContentModifier: Modifier = Modifier,
     titleCrossfadeKey: Any? = null,
     contentTransitionModifier: Modifier = Modifier,
+    contentOverlay: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -797,6 +807,15 @@ private fun MgListPageBody(
                         ) {
                             pinnedContent()
                         }
+                    }
+                }
+
+                // 内容覆盖层（zIndex 1.5f）：盖在列表上、压在悬浮底栏（2f）下。
+                // 「我的」页编辑态压暗用它 —— 不能挂到 contentTransitionModifier 上，那是作用在
+                // LazyColumn 本身的 alpha，会把卡片内容一起变透明，不是「压暗」。
+                if (contentOverlay != null) {
+                    Box(modifier = Modifier.fillMaxSize().zIndex(1.5f)) {
+                        contentOverlay()
                     }
                 }
 

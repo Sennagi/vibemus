@@ -6,7 +6,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
@@ -48,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -78,7 +81,6 @@ import com.sennagiapp.mgaide.ui.history.ListeningHistoryScreen
 import com.sennagiapp.mgaide.nav.LocalQueueSheetOpen
 import com.sennagiapp.mgaide.nav.Route
 import com.sennagiapp.mgaide.ui.components.BottomBarBottomNudge
-import com.sennagiapp.mgaide.ui.components.MgBottomBar
 import com.sennagiapp.mgaide.ui.components.RootOverlay
 import com.sennagiapp.mgaide.ui.search.SearchModeEasing
 import com.sennagiapp.mgaide.data.mine.MinePlaylist
@@ -144,6 +146,9 @@ fun HomeScreen(
     LaunchedEffect(Unit) { viewModel.scanLibrary() }
 
     val isPhoneLandscape = rememberIsPhoneLandscape()
+    // 大屏形态（短边 ≥ 600dp，左栏在位）。提前声明：顶栏搜索钮的显隐要用它判定
+    //（MGAide 2026-11-26 口径：竖屏搜索在底栏右侧，顶栏那颗只给平板/大屏）。
+    val isWideUiNow = com.sennagiapp.mgaide.ui.home.rememberIsWideUi()
 
     // ── mini 播放器过渡图层（MiniPlayer 内部按角色登记） ──
     val miniCardLayer = rememberGraphicsLayer()
@@ -326,6 +331,16 @@ fun HomeScreen(
     // 编辑态 / 一镜到底期间隐藏底栏与 mini 播放器
     val hideBottomUi = (isMineTabNow && mineWidgetEditing) || playlistMorphTarget != null || historyMorphOpen || favoritesMorphOpen
 
+    // 「我的」页编辑态常亮压暗（MGAide MineScreen editDim 同口径，2026-11-14 用户口径
+    // 「只要处于编辑状态就一直压暗，即便小部件弹窗收了起来」；0.40 嫌太深，改淡一档到 0.20）。
+    // 目标值挂编辑态而不是弹窗下沉进度：弹窗收起后编辑态仍在，压暗就该继续；
+    // animateFloatAsState 过渡，进出编辑态不硬切；alpha 在绘制阶段读取，只重绘不重组整页。
+    val mineEditDim by animateFloatAsState(
+        targetValue = if (isMineTabNow && mineWidgetEditing) 1f else 0f,
+        animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing),
+        label = "mineEditDim",
+    )
+
     // 根 Box：MgListPage 与搜索浮层是兄弟节点，浮层盖在最上（MGAide 同款：zIndex 21f）
     Box(modifier = Modifier.fillMaxSize()) {
     // 一镜到底期间实时页面按 0.9 居中缩 + 5px 模糊（MGAide MORPH_BACKGROUND_SHRINK 口径）
@@ -353,6 +368,20 @@ fun HomeScreen(
         enableBlur = true,
         hideBackButton = !isMineTab,
         titleCrossfadeKey = selectedTab,
+        // 「我的」页小部件编辑态压暗：盖在列表内容上，顶栏 / 完成胶囊 / 编辑底栏不被压暗
+        //（它们在更高层级）。只压页面底色 + 头图 + 卡片网格，与 MGAide 同口径。
+        contentOverlay = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val dim = mineEditDim * 0.20f
+                        if (dim > 0.001f) {
+                            drawRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = dim))
+                        }
+                    },
+            )
+        },
         // 曲库页：歌曲数放到折叠标题的副文本区（Miuide 顶栏 bottomContent 槽，随标题折叠上移）
         topBarBottomContent = if (selectedTab == TAB_LIBRARY && displayedLibrary.isNotEmpty()) {
             {
@@ -373,16 +402,20 @@ fun HomeScreen(
                 }
             }
         } else null,
-        // 顶栏右侧操作：搜索钮常驻（MGAide 同款）；曲库 → 排序钮；我的 → 设置钮
+        // 顶栏右侧操作：曲库 → 排序钮；我的 → 设置钮。
+        // 搜索钮（MGAide 2026-11-26 口径）：手机竖屏的搜索入口在**底栏右侧**那颗（trailingAction），
+        // 手机横屏在右下角 mini 旁那颗；顶栏这颗只给平板 / 大屏（左栏在位、没有底栏）。
+        // 三处互斥，否则会重复出现。
         actions = {
-            // 搜索钮（玻璃图标集按 28dp 绘制，与顶栏其它按钮同规格）
-            GlassIconButton(onClick = { searchExpanded = true }) {
-                Icon(
-                    imageVector = MgaideIcons.Search,
-                    contentDescription = tr("搜索", ja = "検索", en = "Search", hk = "搜尋"),
-                    modifier = Modifier.size(28.dp),
-                    tint = MiuixTheme.colorScheme.onSurface,
-                )
+            if (isWideUiNow && !isPhoneLandscape) {
+                GlassIconButton(onClick = { searchExpanded = true }) {
+                    Icon(
+                        imageVector = MgaideIcons.Search,
+                        contentDescription = tr("搜索", ja = "検索", en = "Search", hk = "搜尋"),
+                        modifier = Modifier.size(28.dp),
+                        tint = MiuixTheme.colorScheme.onSurface,
+                    )
+                }
             }
             when (selectedTab) {
                 TAB_LIBRARY -> {
@@ -417,7 +450,6 @@ fun HomeScreen(
             //  · 手机竖屏：MgBottomBar 竖屏底栏 + 独立 mini
             //  · 手机横屏：MgLandscapeBottomBar（底栏 + mini + 搜索合一）
             //  · 大屏（平板/折叠屏展开）：竖屏底栏隐藏（tab 交给左栏），mini 限宽 480dp 居中保留
-            val isWideUiNow = com.sennagiapp.mgaide.ui.home.rememberIsWideUi()
             val showPortraitBar = !isWideUiNow && !isPhoneLandscape
 
             if (isPhoneLandscape) {
@@ -469,14 +501,21 @@ fun HomeScreen(
                             exit = fadeOut(tween(220)),
                             modifier = Modifier.align(Alignment.BottomCenter),
                         ) {
-                            MgBottomBar(
+                            // 竖屏底栏走 HomeBottomNavigationBar（MGAide 同口径）：搜索入口是
+                            // 胶囊右侧那颗 trailingAction。VibeMus 没有 HorizontalPager，
+                            // selectedPosition 直接给 selectedId 的浮点值（与 MgBottomBar
+                            // 内部兜底一致）—— 指示器过渡由内部对 selectedId 的 spring 负责。
+                            HomeBottomNavigationBar(
+                                showNavigation = true,
                                 items = portraitBottomItems(),
                                 selectedId = selectedTab,
-                                onItemClick = { viewModel.setSelectedBottomTabIndex(it) },
-                                miuixBackdrop = backdrop,
-                                blurColors = bottomBlurColors,
+                                selectedPosition = { selectedTab.toFloat() },
+                                onSelect = { viewModel.setSelectedBottomTabIndex(it) },
+                                onSearch = { searchExpanded = true },
                                 onHeightChange = { bottomBarHeight = it },
-                                modifier = Modifier.fillMaxWidth(),
+                                backdrop = backdrop,
+                                blurColors = bottomBlurColors,
+                                navigationModifier = { Modifier.fillMaxWidth() },
                             )
                         }
                     }
