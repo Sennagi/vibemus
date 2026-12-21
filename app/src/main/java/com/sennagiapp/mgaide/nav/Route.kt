@@ -16,6 +16,24 @@ sealed interface Route : top.yukonga.miuix.kmp.nav.core.NavKey {
     @Serializable
     data object Home : Route
 
+    // ── 音乐库二级页 ──────────────────────────────────────────────────────
+
+    /** 音乐库 → 全部专辑（3 列网格） */
+    @Serializable
+    data object LibraryAlbums : Route
+
+    /** 音乐库 → 全部艺术家（A-Z 索引列表） */
+    @Serializable
+    data object LibraryArtists : Route
+
+    /** 专辑详情（按专辑名 + 歌手定位） */
+    @Serializable
+    data class LibraryAlbumDetail(val name: String, val artist: String) : Route
+
+    /** 艺术家详情（按歌手名定位；空串 = 未知歌手） */
+    @Serializable
+    data class LibraryArtistDetail(val name: String) : Route
+
     // ── Settings ──────────────────────────────────────────────────────────
 
     @Serializable

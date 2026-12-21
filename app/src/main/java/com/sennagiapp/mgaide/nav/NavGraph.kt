@@ -183,6 +183,75 @@ fun MgaideNavHost() {
                             .clipToBounds(),
                     ) {
                         entry<Route.Home> { HomeScreen(viewModel) }
+                        // ── 音乐库二级页（数据从 viewModel.localLibrary 现算分组，与首页 tab 同源） ──
+                        entry<Route.LibraryAlbums> {
+                            val library by viewModel.localLibrary.collectAsState()
+                            val albums = remember(library) { com.sennagiapp.mgaide.ui.home.groupByAlbum(library) }
+                            com.sennagiapp.mgaide.ui.home.LibraryAlbumsScreen(
+                                albums = albums,
+                                onBack = { navController.pop() },
+                                onAlbumClick = { album -> navController.push(Route.LibraryAlbumDetail(album.name, album.artist)) },
+                            )
+                        }
+                        entry<Route.LibraryArtists> {
+                            val library by viewModel.localLibrary.collectAsState()
+                            val artists = remember(library) { com.sennagiapp.mgaide.ui.home.groupByArtist(library) }
+                            com.sennagiapp.mgaide.ui.home.LibraryArtistsScreen(
+                                artists = artists,
+                                onBack = { navController.pop() },
+                                onArtistClick = { artist -> navController.push(Route.LibraryArtistDetail(artist.name)) },
+                            )
+                        }
+                        entry<Route.LibraryAlbumDetail> { route ->
+                            val library by viewModel.localLibrary.collectAsState()
+                            val album = remember(library, route.name, route.artist) {
+                                com.sennagiapp.mgaide.ui.home.groupByAlbum(library).firstOrNull { it.name == route.name && it.artist == route.artist }
+                            }
+                            if (album != null) {
+                                val currentSong by viewModel.currentSong.collectAsState()
+                                val isPlaying by viewModel.isPlaying.collectAsState()
+                                com.sennagiapp.mgaide.ui.home.LibraryGroupDetailScreen(
+                                    title = album.name.ifBlank { "未知专辑" },
+                                    subtitle = album.artist.ifBlank { "未知歌手" },
+                                    songs = album.songs,
+                                    cover = album.cover,
+                                    isArtist = false,
+                                    onBack = { navController.pop() },
+                                    currentKey = currentSong?.stableKey(),
+                                    isPlaying = isPlaying,
+                                    onPlay = { item, list -> viewModel.playMusic(item, list) },
+                                    onLongClick = { musicActionSheetTrigger.value = it },
+                                    onMoreClick = { musicActionSheetTrigger.value = it },
+                                )
+                            } else {
+                                com.sennagiapp.mgaide.ui.home.LibraryGroupNotFound(onBack = { navController.pop() })
+                            }
+                        }
+                        entry<Route.LibraryArtistDetail> { route ->
+                            val library by viewModel.localLibrary.collectAsState()
+                            val artist = remember(library, route.name) {
+                                com.sennagiapp.mgaide.ui.home.groupByArtist(library).firstOrNull { it.name == route.name }
+                            }
+                            if (artist != null) {
+                                val currentSong by viewModel.currentSong.collectAsState()
+                                val isPlaying by viewModel.isPlaying.collectAsState()
+                                com.sennagiapp.mgaide.ui.home.LibraryGroupDetailScreen(
+                                    title = artist.name.ifBlank { "未知歌手" },
+                                    subtitle = com.sennagiapp.mgaide.ui.home.artistSubtitle(artist),
+                                    songs = artist.songs,
+                                    cover = artist.cover,
+                                    isArtist = true,
+                                    onBack = { navController.pop() },
+                                    currentKey = currentSong?.stableKey(),
+                                    isPlaying = isPlaying,
+                                    onPlay = { item, list -> viewModel.playMusic(item, list) },
+                                    onLongClick = { musicActionSheetTrigger.value = it },
+                                    onMoreClick = { musicActionSheetTrigger.value = it },
+                                )
+                            } else {
+                                com.sennagiapp.mgaide.ui.home.LibraryGroupNotFound(onBack = { navController.pop() })
+                            }
+                        }
                         entry<Route.Settings> { com.sennagiapp.mgaide.ui.settings.SettingsScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsTheme> { com.sennagiapp.mgaide.ui.settings.SettingsThemeScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsAudio> { com.sennagiapp.mgaide.ui.settings.SettingsAudioScreen(onBack = { navController.pop() }) }

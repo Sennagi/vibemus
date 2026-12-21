@@ -315,8 +315,10 @@ fun HomeScreen(
             TAB_BROWSE -> libraryBrowseContent(
                 albums = albums,
                 artists = artists,
-                onAlbumClick = { album -> viewModel.playMusic(album.songs.first(), album.songs) },
-                onArtistClick = { artist -> viewModel.playMusic(artist.songs.first(), artist.songs) },
+                onOpenAlbums = { navController?.push(Route.LibraryAlbums) },
+                onOpenArtists = { navController?.push(Route.LibraryArtists) },
+                onAlbumClick = { album -> navController?.push(Route.LibraryAlbumDetail(album.name, album.artist)) },
+                onArtistClick = { artist -> navController?.push(Route.LibraryArtistDetail(artist.name)) },
                 onLongClick = { songs -> songs.firstOrNull()?.let { actionSheetTrigger.value = it } },
             )
             TAB_MINE -> mineContent(
