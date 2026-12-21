@@ -28,11 +28,12 @@ android {
         minSdk = 30
         targetSdk = 37
         // versionCode 单调递增（覆盖安装依赖它，不能回退）。
-        // 2026-12-19 用户指定首发 versionCode = 90000（比此前内测的 900001 小，
-        // 属于刻意回退：内测包需卸载重装，线上从 90000 起重新单调递增）。
+        // 2026-12-22 用户指定版本改为 1.0.0：versionCode 取 10000（1.0.0 → 10000，
+        // 后续 1.0.1 → 10001 依次递增）。此前内测包是 90000 / 900001，本次是刻意回退：
+        // 旧包需卸载重装，线上从 10000 起重新单调递增。
         // 版本变更记录见根目录 CHANGELOG.md —— 此处不再堆版本流水。
-        versionCode = 90000
-        versionName = "9.0.000"
+        versionCode = 10000
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
