@@ -8,6 +8,7 @@ import com.sennagiapp.mgaide.data.local.LocalMusicLibrary
 import com.sennagiapp.mgaide.data.local.PrefsFiles
 import com.sennagiapp.mgaide.data.model.MusicItem
 import com.sennagiapp.mgaide.utils.LrcEntry
+import com.sennagiapp.mgaide.viewmodel.library.LibraryVisibility
 import com.sennagiapp.mgaide.viewmodel.playback.MusicPlaybackController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -36,7 +37,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val libraryIndex = MusicLibraryIndex { LocalMusicLibrary.library.value }
 
-    val localLibrary: StateFlow<List<MusicItem>> = LocalMusicLibrary.library
+    /** 屏蔽歌手 / 屏蔽伴奏的单一事实来源；曲库与听歌记录都从这里拿过滤规则。 */
+    private val visibility = LibraryVisibility(application, viewModelScope)
+
+    /** 扫描出的原始曲库（未经屏蔽过滤），只给「屏蔽歌手」页用——那一页要列出全部歌手原地打勾。 */
+    val rawLocalLibrary: StateFlow<List<MusicItem>> = LocalMusicLibrary.library
+
+    /** 对外曲库：已按屏蔽歌手 / 屏蔽伴奏过滤。 */
+    val localLibrary: StateFlow<List<MusicItem>> = visibility.songs(LocalMusicLibrary.library)
     val libraryScanning: StateFlow<Boolean> = LocalMusicLibrary.scanning
     val libraryLoadedOnce: StateFlow<Boolean> = LocalMusicLibrary.loadedOnce
     val isLoading: Boolean get() = LocalMusicLibrary.scanning.value
@@ -50,7 +58,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val favorites = MusicFavorites(getApplication(), viewModelScope, libraryIndex, settingsPrefs)
 
-    private val history = MusicPlaybackHistory(getApplication(), viewModelScope)
+    private val history = MusicPlaybackHistory(
+        getApplication(), viewModelScope, visibility.blockedArtists, visibility.blockAccompaniment,
+    )
 
     // ── 播放器 ─────────────────────────────────────────────────────────
 
@@ -159,6 +169,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        visibility.observe()
         scanLibrary()
         viewModelScope.launch {
             LocalMusicLibrary.library.collect {
@@ -177,6 +188,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        visibility.close()
         playback.releasePlayers()
         super.onCleared()
     }

@@ -1,5 +1,6 @@
 package com.sennagiapp.mgaide.ui.settings
 
+import com.sennagiapp.mgaide.data.library.setBlockAccompaniment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,15 +64,19 @@ internal val AudioPopupPositionProvider = object : PopupPositionProvider {
 }
 
 /**
- * 设置 → 音频（本地播放器版）：只保留与播放本身相关的开关。
- * 原版里的「屏蔽 FM / 屏蔽歌手 / 屏蔽伴奏 / 歌曲冷藏 / 下载命名 / 缓存管理 / 背屏样式」
- * 均是在线曲库或特定机型功能，随掏空一并删除。
+ * 设置 → 音频（本地播放器版）：保留与播放本身相关的开关 + 屏蔽分组。
+ * 原版里的「屏蔽 FM / 歌曲冷藏 / 下载命名 / 缓存管理」是在线曲库功能，随掏空一并删除；
+ * 「屏蔽歌手 / 屏蔽伴奏」对本地曲库同样有效，予以保留。
  */
 @Composable
 internal fun SettingsAudioScreen(onBack: () -> Unit) {
     val context = LocalContext.current
 
     val audioState = rememberAudioSettingsState()
+
+    val blockedArtists = rememberBlockedArtists()
+
+    val blockAccompaniment = rememberBlockAccompanimentState()
 
     SettingsSecondaryPage(
         title = tr("音频", ja = "オーディオ", en = "Audio", hk = "音訊"),
@@ -96,6 +101,32 @@ internal fun SettingsAudioScreen(onBack: () -> Unit) {
                             com.sennagiapp.mgaide.ui.player.PlayerSkin.VINYL -> tr("黑胶", ja = "レコード", en = "Vinyl", hk = "黑膠")
                         },
                         onClick = { navController?.push(Route.SettingsPlaybackStyle) }
+                    )
+                }
+            }
+        }
+
+        item {
+            val navController = LocalNavController.current
+            SmallTitle(text = tr("屏蔽", ja = "ブロック", en = "Blocking", hk = "屏蔽"), modifier = Modifier.padding(start = 16.dp).offset(x = (-16).dp))
+            Card(
+                cornerRadius = 20.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                insideMargin = PaddingValues(0.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ArrowPreference(
+                        title = tr("屏蔽歌手", ja = "歌手をブロック", en = "Blocked artists", hk = "屏蔽歌手"),
+                        summary = formatBlockedArtistsSummary(blockedArtists),
+                        onClick = { navController?.push(Route.BlockedArtists) }
+                    )
+                    SwitchPreference(
+                        checked = blockAccompaniment.value,
+                        onCheckedChange = { setBlockAccompaniment(context, it) },
+                        title = tr("屏蔽伴奏", ja = "伴奏をブロック", en = "Block instrumentals", hk = "屏蔽伴奏"),
+                        summary = tr("开启后屏蔽歌名或标签带「伴奏」的歌曲", ja = "オンにすると曲名やタグに「伴奏」を含む曲をブロックします", en = "Blocks songs whose title or tags mention instrumentals", hk = "開啟後屏蔽歌名或標籤帶「伴奏」的歌曲")
                     )
                 }
             }

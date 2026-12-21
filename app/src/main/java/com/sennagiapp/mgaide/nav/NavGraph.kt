@@ -312,6 +312,7 @@ fun MgaideNavHost() {
                         entry<Route.Settings> { com.sennagiapp.mgaide.ui.settings.SettingsScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsTheme> { com.sennagiapp.mgaide.ui.settings.SettingsThemeScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsAudio> { com.sennagiapp.mgaide.ui.settings.SettingsAudioScreen(onBack = { navController.pop() }) }
+                        entry<Route.BlockedArtists> { com.sennagiapp.mgaide.ui.settings.BlockedArtistsScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsPlaybackStyle> { route ->
                             com.sennagiapp.mgaide.ui.settings.SettingsPlaybackStyleScreen(
                                 onBack = { navController.pop() },

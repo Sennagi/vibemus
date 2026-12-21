@@ -3,6 +3,8 @@ package com.sennagiapp.mgaide.viewmodel
 import android.app.Application
 import com.google.gson.reflect.TypeToken
 import com.sennagiapp.mgaide.data.local.AppJson
+import com.sennagiapp.mgaide.data.library.isAccompanimentItem
+import com.sennagiapp.mgaide.data.library.isMusicItemBlocked
 import com.sennagiapp.mgaide.data.model.MusicItem
 import com.sennagiapp.mgaide.data.model.PlaybackRecord
 import java.io.File
@@ -13,8 +15,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -37,18 +42,21 @@ internal data class PlayEvent(
 /**
  * 听歌记录（本地播放器版）。
  *
- * 原版是 Room 事件表 + 云同步导入 + FM 历史 + 屏蔽过滤；掏空后只保留「事件表 + 投影」：
+ * 原版是 Room 事件表 + 云同步导入 + FM 历史 + 屏蔽过滤；掏空后保留「事件表 + 投影 + 屏蔽过滤」：
  * - 一次收听会话 = 一条事件。开始时 `end=playing`，每秒 [tick] 累加时长，
  *   切歌/暂停时收尾。
  * - ≥3s 的会话保留（时长计入当天，<10s 不计次数），<3s 的整条撤掉 —— 与原版口径一致。
  * - 1.5s 内同曲重复起播沿用上一条事件（去重）；6h 内续播接管上一条（时长累加、次数不虚增）。
  * - 持久化：单文件 JSON（`play_events.json`），每 60s 或收尾时落盘。
+ * - 对外 [playbackHistory] 按当前屏蔽歌手 / 屏蔽伴奏设置实时过滤（与原版一致）。
  *
  * 对外保留控制器/页面会调用的 API 面。
  */
 internal class MusicPlaybackHistory(
     private val app: Application,
     private val scope: CoroutineScope,
+    blockedArtistsFlow: StateFlow<Set<String>>,
+    blockAccompanimentFlow: StateFlow<Boolean>,
 ) {
     private val file: File get() = File(app.filesDir, "play_events.json")
     private val fileMutex = Mutex()
@@ -64,9 +72,16 @@ internal class MusicPlaybackHistory(
     private val _dailyPlayCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val dailyPlayCounts: StateFlow<Map<String, Int>> = _dailyPlayCounts.asStateFlow()
 
-    /** 播放明细（时间倒序，最多 [MAX_UI_RECORDS] 条）。 */
+    /**
+     * 播放明细（时间倒序，最多 [MAX_UI_RECORDS] 条）。
+     * 被屏蔽歌手 / 屏蔽伴奏命中的记录不进此列表（与原版一致）；`listeningHistory` / `dailyPlayCounts`
+     * 是按天聚合的投影，不随屏蔽变化。
+     */
     private val _playbackHistory = MutableStateFlow<List<PlaybackRecord>>(emptyList())
-    val playbackHistory: StateFlow<List<PlaybackRecord>> = _playbackHistory.asStateFlow()
+    val playbackHistory: StateFlow<List<PlaybackRecord>> =
+        combine(_playbackHistory, blockedArtistsFlow, blockAccompanimentFlow) { records, blocked, blockAcc ->
+            records.filter { !isMusicItemBlocked(it.item, blocked) && !(blockAcc && isAccompanimentItem(it.item)) }
+        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private val _playbackHistoryLoaded = MutableStateFlow(false)
     val playbackHistoryLoaded: StateFlow<Boolean> = _playbackHistoryLoaded.asStateFlow()

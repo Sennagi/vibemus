@@ -51,6 +51,10 @@ sealed interface Route : top.yukonga.miuix.kmp.nav.core.NavKey {
     @Serializable
     data object SettingsAudio : Route
 
+    /** 设置 → 音频 → 屏蔽歌手（曲库全量歌手 + 勾选屏蔽） */
+    @Serializable
+    data object BlockedArtists : Route
+
     @Serializable
     data object SettingsPlaybackStyle : Route
 
