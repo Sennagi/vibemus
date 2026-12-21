@@ -73,6 +73,7 @@ import com.sennagiapp.mgaide.data.model.MusicItem
 import com.sennagiapp.mgaide.nav.LocalMusicActionSheetTrigger
 import com.sennagiapp.mgaide.nav.LocalNavController
 import com.sennagiapp.mgaide.nav.LocalPlayerOverlayVisible
+import com.sennagiapp.mgaide.ui.history.ListeningHistoryScreen
 import com.sennagiapp.mgaide.nav.LocalQueueSheetOpen
 import com.sennagiapp.mgaide.nav.Route
 import com.sennagiapp.mgaide.ui.components.BottomBarBottomNudge
@@ -271,20 +272,37 @@ fun HomeScreen(
     // 浮层：MorphPageShell 从卡片矩形展开，快照层前 1/3 段淡出。
     var playlistMorphTarget by remember { mutableStateOf<MinePlaylist?>(null) }
     var playlistMorphBounds by remember { mutableStateOf<Rect?>(null) }
-    val playlistMorphBgScale = remember { Animatable(1f) }
-    val playlistMorphBgBlur = remember { Animatable(0f) }
+    // ── 「我的」页听歌记录卡 → 听歌记录页 一镜到底（与歌单卡同一套背景缩放/模糊）──
+    var historyMorphOpen by remember { mutableStateOf(false) }
+    var historyMorphBounds by remember { mutableStateOf<Rect?>(null) }
+    // ── 「我的」页我的收藏卡 → 我的收藏页 一镜到底 ──
+    var favoritesMorphOpen by remember { mutableStateOf(false) }
+    var favoritesMorphBounds by remember { mutableStateOf<Rect?>(null) }
+    val morphBgScale = remember { Animatable(1f) }
+    val morphBgBlur = remember { Animatable(0f) }
     val playlistMorphStarted = remember { mutableStateOf(false) }
     val morphScope = rememberCoroutineScope()
-    fun closePlaylistMorph() {
+    fun closeMorph() {
         morphScope.launch {
-            playlistMorphBgScale.animateTo(1f, tween(560, easing = FastOutSlowInEasing))
+            morphBgScale.animateTo(1f, tween(560, easing = FastOutSlowInEasing))
         }
         morphScope.launch {
-            playlistMorphBgBlur.animateTo(0f, tween(560, easing = FastOutSlowInEasing))
+            morphBgBlur.animateTo(0f, tween(560, easing = FastOutSlowInEasing))
+        }
+    }
+    fun closePlaylistMorph() = closeMorph()
+    fun closeHistoryMorph() = closeMorph()
+    fun startMorph() {
+        morphScope.launch {
+            withFrameNanos { }
+            withFrameNanos { }
+            playlistMorphStarted.value = true
+            launch { morphBgScale.animateTo(MORPH_BACKGROUND_SHRINK, tween(560, easing = FastOutSlowInEasing)) }
+            launch { morphBgBlur.animateTo(5f, tween(560, easing = FastOutSlowInEasing)) }
         }
     }
     // 编辑态 / 一镜到底期间隐藏底栏与 mini 播放器
-    val hideBottomUi = (isMineTabNow && mineWidgetEditing) || playlistMorphTarget != null
+    val hideBottomUi = (isMineTabNow && mineWidgetEditing) || playlistMorphTarget != null || historyMorphOpen || favoritesMorphOpen
 
     // 根 Box：MgListPage 与搜索浮层是兄弟节点，浮层盖在最上（MGAide 同款：zIndex 21f）
     Box(modifier = Modifier.fillMaxSize()) {
@@ -293,12 +311,12 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                scaleX = playlistMorphBgScale.value
-                scaleY = playlistMorphBgScale.value
+                scaleX = morphBgScale.value
+                scaleY = morphBgScale.value
             }
             .then(
-                if (playlistMorphBgBlur.value > 0.01f) {
-                    Modifier.dockFadeBlur(progress = { 0f }, blurPx = { playlistMorphBgBlur.value }, scale = { 1f })
+                if (morphBgBlur.value > 0.01f) {
+                    Modifier.dockFadeBlur(progress = { 0f }, blurPx = { morphBgBlur.value }, scale = { 1f })
                 } else {
                     Modifier
                 }
@@ -537,17 +555,31 @@ fun HomeScreen(
                         playlistMorphTarget = playlist
                         playlistMorphStarted.value = false
                         // 源卡随浮层上屏后已隐藏：等画完再冻结整页快照，然后放行形变 + 背景缩放
-                        morphScope.launch {
-                            withFrameNanos { }
-                            withFrameNanos { }
-                            playlistMorphStarted.value = true
-                            launch { playlistMorphBgScale.animateTo(MORPH_BACKGROUND_SHRINK, tween(560, easing = FastOutSlowInEasing)) }
-                            launch { playlistMorphBgBlur.animateTo(5f, tween(560, easing = FastOutSlowInEasing)) }
-                        }
+                        startMorph()
                     }
                 },
-                onOpenHistory = { viewModel.setSelectedBottomTabIndex(TAB_LIBRARY) },
-                onOpenFavorites = { viewModel.setSelectedBottomTabIndex(TAB_LIBRARY) },
+                onOpenHistory = { bounds ->
+                    val b = bounds()
+                    if (b == Rect.Zero) {
+                        navController?.push(Route.ListeningHistory)
+                    } else {
+                        historyMorphBounds = b
+                        historyMorphOpen = true
+                        playlistMorphStarted.value = false
+                        startMorph()
+                    }
+                },
+                onOpenFavorites = { bounds ->
+                    val b = bounds()
+                    if (b == Rect.Zero) {
+                        navController?.push(Route.FavoritesDetail)
+                    } else {
+                        favoritesMorphBounds = b
+                        favoritesMorphOpen = true
+                        playlistMorphStarted.value = false
+                        startMorph()
+                    }
+                },
                 onOpenLibrary = { viewModel.setSelectedBottomTabIndex(TAB_LIBRARY) },
             )
             else -> homePageContent(
@@ -740,6 +772,72 @@ fun HomeScreen(
                     viewModel = viewModel,
                     onBack = { onPageBack() },
                     onShowMusicActions = { item, _ -> actionSheetTrigger.value = item },
+                )
+            }
+        }
+    }
+
+    // ── 一镜到底浮层：听歌记录卡 → 听歌记录页 ──
+    val historyBoundsNow = historyMorphBounds
+    if (historyMorphOpen && historyBoundsNow != null && historyBoundsNow != Rect.Zero) {
+        val density = LocalDensity.current
+        val config = LocalConfiguration.current
+        val scrim = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.32f)
+        val pageBg = MiuixTheme.colorScheme.surface
+        CompositionLocalProvider(LocalMorphPageStarted provides playlistMorphStarted.value) {
+            MorphPageShell(
+                cardBounds = historyBoundsNow,
+                cardSnapshot = null,
+                screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
+                screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
+                screenCornerRadius = with(density) { 36.dp.toPx() },
+                scrimColor = scrim,
+                pageBackground = pageBg,
+                sourceCornerRadiusDp = 20f,
+                sourceCornerSquircle = false,
+                onBackStart = { closeHistoryMorph() },
+                onBack = {
+                    historyMorphOpen = false
+                    historyMorphBounds = null
+                },
+                modifier = Modifier.fillMaxSize().zIndex(40f),
+            ) { _, _, onPageBack ->
+                ListeningHistoryScreen(
+                    viewModel = viewModel,
+                    onBack = { onPageBack() },
+                )
+            }
+        }
+    }
+
+    // ── 一镜到底浮层：我的收藏卡 → 我的收藏页 ──
+    val favoritesBoundsNow = favoritesMorphBounds
+    if (favoritesMorphOpen && favoritesBoundsNow != null && favoritesBoundsNow != Rect.Zero) {
+        val density = LocalDensity.current
+        val config = LocalConfiguration.current
+        val scrim = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.32f)
+        val pageBg = MiuixTheme.colorScheme.surface
+        CompositionLocalProvider(LocalMorphPageStarted provides playlistMorphStarted.value) {
+            MorphPageShell(
+                cardBounds = favoritesBoundsNow,
+                cardSnapshot = null,
+                screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
+                screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
+                screenCornerRadius = with(density) { 36.dp.toPx() },
+                scrimColor = scrim,
+                pageBackground = pageBg,
+                sourceCornerRadiusDp = 20f,
+                sourceCornerSquircle = false,
+                onBackStart = { closeMorph() },
+                onBack = {
+                    favoritesMorphOpen = false
+                    favoritesMorphBounds = null
+                },
+                modifier = Modifier.fillMaxSize().zIndex(40f),
+            ) { _, _, onPageBack ->
+                FavoritesDetailScreen(
+                    viewModel = viewModel,
+                    onBack = { onPageBack() },
                 )
             }
         }

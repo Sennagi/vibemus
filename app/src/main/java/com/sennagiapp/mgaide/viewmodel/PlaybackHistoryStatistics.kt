@@ -26,6 +26,21 @@ data class MvExtendedHistoryStats(
 
 typealias MvPlaybackRecord = PlaybackRecord
 
+/** 全时段听歌统计（「听歌统计」总览卡用）。 */
+data class MvListeningStatistics(
+    val totalDurationMs: Long = 0,
+    val totalSongsPlayed: Int = 0,
+    val totalUniqueSongs: Int = 0,
+    val timeDistribution: Map<String, Int> = emptyMap(), // "Morning" -> Count
+    val songPlayCounts: Map<String, Int> = emptyMap(), // "index" or "stableKey" -> Count
+)
+
+/** 本月听歌摘要（「我的」页本月卡片用）。 */
+data class MvMonthListeningSummary(
+    val durationMs: Long = 0,
+    val playCount: Int = 0,
+)
+
 internal fun parseHistoryDateKeyOrNull(key: String): java.time.LocalDate? {
     return runCatching { java.time.LocalDate.parse(key) }.getOrNull()
 }

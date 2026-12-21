@@ -309,6 +309,32 @@ fun MgaideNavHost() {
                                 onShowMusicActions = { item, _ -> musicActionSheetTrigger.value = item },
                             )
                         }
+                        entry<Route.ListeningHistory> {
+                            com.sennagiapp.mgaide.ui.history.ListeningHistoryScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.pop() },
+                            )
+                        }
+                        entry<Route.AllListeningStats> {
+                            val playbackHistory by viewModel.playbackHistory.collectAsState()
+                            val listeningStats by viewModel.listeningStats.collectAsState()
+                            LaunchedEffect(Unit) {
+                                viewModel.ensurePlaybackHistoryLoaded()
+                                viewModel.ensureListeningHistoryLoaded()
+                            }
+                            com.sennagiapp.mgaide.ui.history.AllListeningStatsScreen(
+                                listeningStats = listeningStats,
+                                playbackHistory = playbackHistory,
+                                onBack = { navController.pop() },
+                                viewModel = viewModel,
+                            )
+                        }
+                        entry<Route.FavoritesDetail> {
+                            com.sennagiapp.mgaide.ui.home.FavoritesDetailScreen(
+                                viewModel = viewModel,
+                                onBack = { navController.pop() },
+                            )
+                        }
                         entry<Route.Settings> { com.sennagiapp.mgaide.ui.settings.SettingsScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsTheme> { com.sennagiapp.mgaide.ui.settings.SettingsThemeScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsAudio> { com.sennagiapp.mgaide.ui.settings.SettingsAudioScreen(onBack = { navController.pop() }) }

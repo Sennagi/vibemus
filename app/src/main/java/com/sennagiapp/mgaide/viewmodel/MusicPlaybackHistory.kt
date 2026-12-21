@@ -9,7 +9,12 @@ import com.sennagiapp.mgaide.data.model.MusicItem
 import com.sennagiapp.mgaide.data.model.PlaybackRecord
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.WeekFields
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,9 +105,7 @@ internal class MusicPlaybackHistory(
     @Volatile
     private var lastPersistAt = 0L
 
-    init {
-        loadJob = scope.launch(Dispatchers.IO) { load() }
-    }
+    // init 块在所有 StateFlow 声明之后（见文件末尾），保证 load() → refreshProjections() 时统计状态已就绪。
 
     // ── 装载 / 落盘 ─────────────────────────────────────────────────────
 
@@ -147,7 +150,11 @@ internal class MusicPlaybackHistory(
 
     // ── 投影 ───────────────────────────────────────────────────────────
 
-    private fun refreshProjections() {
+    /**
+     * @param live true = 计时心跳路径（每秒）：只刷新聚合投影与当前页统计，不重算相邻日期；
+     *             false = 加载/删除/清空/切日期等「事实变了」的路径，完整重算可用日期与相邻日期统计。
+     */
+    private fun refreshProjections(live: Boolean = false) {
         val events = _events.value
         val durations = HashMap<String, Long>()
         val counts = HashMap<String, Int>()
@@ -172,6 +179,262 @@ internal class MusicPlaybackHistory(
         _listeningHistory.value = durations
         _dailyPlayCounts.value = counts
         _playbackHistory.value = records.sortedByDescending { it.timestamp }.take(MAX_UI_RECORDS)
+        if (live) {
+            updateHistoryStats()
+        } else {
+            recomputeHistoryAvailableDates()
+            updateStatistics()
+            updateHistoryStats()
+        }
+    }
+
+    // ── 听歌记录页视图状态（日 / 周 / 月 / 年 + 选中日期 + 可用日期 + 统计缓存）────
+    // 与 MGAide MusicPlaybackHistory 同名状态机一一对应；统计模型在 PlaybackHistoryStatistics.kt。
+
+    private val _historyViewMode = MutableStateFlow(MvHistoryViewMode.DAY)
+    val historyViewMode: StateFlow<MvHistoryViewMode> = _historyViewMode.asStateFlow()
+
+    private val _historySelectedDate = MutableStateFlow(LocalDate.now())
+    val historySelectedDate: StateFlow<LocalDate> = _historySelectedDate.asStateFlow()
+
+    private val _historyAvailableDates = MutableStateFlow<List<LocalDate>>(emptyList())
+    val historyAvailableDates: StateFlow<List<LocalDate>> = _historyAvailableDates.asStateFlow()
+
+    private var historyDayAnchorDate: LocalDate? = null
+
+    fun setHistoryViewMode(mode: MvHistoryViewMode) {
+        // 切换日/周/月/年一律默认看最新那天（今天），不沿用上次选中的日期做锚点
+        _historyViewMode.value = mode
+        val today = LocalDate.now()
+        _historySelectedDate.value = normalizeHistoryDate(mode, today)
+        historyDayAnchorDate = _historySelectedDate.value
+        recomputeHistoryAvailableDates(clampSelectedDate = false)
+        updateHistoryStats()
+    }
+
+    /** 快速回到今天（进入听歌记录页、顶栏「今天」胶囊时调用）。 */
+    fun resetHistoryToToday() {
+        val today = normalizeHistoryDate(_historyViewMode.value, LocalDate.now())
+        historyDayAnchorDate = today
+        _historySelectedDate.value = today
+        updateHistoryStats()
+    }
+
+    fun setHistorySelectedDate(date: LocalDate) {
+        historyDayAnchorDate = date
+        _historySelectedDate.value = normalizeHistoryDate(_historyViewMode.value, date)
+        clampSelectedDateToAvailable()
+        updateHistoryStats()
+    }
+
+    fun nextHistoryDate() {
+        val available = _historyAvailableDates.value
+        val current = _historySelectedDate.value
+        _historySelectedDate.value = if (available.isNotEmpty()) {
+            val index = available.indexOf(current).takeIf { it >= 0 } ?: run {
+                val fallbackIndex = available.indexOfLast { !it.isAfter(current) }
+                if (fallbackIndex >= 0) fallbackIndex else 0
+            }
+            if (index < available.lastIndex) available[index + 1] else available.last()
+        } else {
+            when (_historyViewMode.value) {
+                MvHistoryViewMode.DAY -> current.plusDays(1)
+                MvHistoryViewMode.WEEK -> current.plusWeeks(1)
+                MvHistoryViewMode.MONTH -> current.plusMonths(1)
+                MvHistoryViewMode.YEAR -> current.plusYears(1)
+            }
+        }
+        historyDayAnchorDate = _historySelectedDate.value
+        updateHistoryStats()
+    }
+
+    fun prevHistoryDate() {
+        val available = _historyAvailableDates.value
+        val current = _historySelectedDate.value
+        _historySelectedDate.value = if (available.isNotEmpty()) {
+            val index = available.indexOf(current).takeIf { it >= 0 } ?: run {
+                val fallbackIndex = available.indexOfLast { !it.isAfter(current) }
+                if (fallbackIndex >= 0) fallbackIndex else 0
+            }
+            if (index > 0) available[index - 1] else available.first()
+        } else {
+            when (_historyViewMode.value) {
+                MvHistoryViewMode.DAY -> current.minusDays(1)
+                MvHistoryViewMode.WEEK -> current.minusWeeks(1)
+                MvHistoryViewMode.MONTH -> current.minusMonths(1)
+                MvHistoryViewMode.YEAR -> current.minusYears(1)
+            }
+        }
+        historyDayAnchorDate = _historySelectedDate.value
+        updateHistoryStats()
+    }
+
+    private fun normalizeHistoryDate(mode: MvHistoryViewMode, date: LocalDate): LocalDate {
+        return when (mode) {
+            MvHistoryViewMode.DAY -> date
+            MvHistoryViewMode.WEEK -> {
+                val fieldISO = WeekFields.of(Locale.getDefault()).dayOfWeek()
+                date.with(fieldISO, 1)
+            }
+            MvHistoryViewMode.MONTH -> date.withDayOfMonth(1)
+            MvHistoryViewMode.YEAR -> date.withDayOfYear(1)
+        }
+    }
+
+    private fun clampSelectedDateToAvailable() {
+        val available = _historyAvailableDates.value
+        if (available.isEmpty()) return
+        val current = _historySelectedDate.value
+        if (available.contains(current)) return
+        _historySelectedDate.value = available.lastOrNull { !it.isAfter(current) } ?: available.first()
+    }
+
+    private var historyAvailableDatesJob: Job? = null
+
+    fun recomputeHistoryAvailableDates(clampSelectedDate: Boolean = true) {
+        historyAvailableDatesJob?.cancel()
+        historyAvailableDatesJob = scope.launch(Dispatchers.Default) {
+            val mode = _historyViewMode.value
+            val todayNormalized = normalizeHistoryDate(mode, LocalDate.now())
+            val zoneId = ZoneId.systemDefault()
+            val fromPlayback = _playbackHistory.value.asSequence()
+                .map { record -> Instant.ofEpochMilli(record.timestamp).atZone(zoneId).toLocalDate() }
+                .map { date -> normalizeHistoryDate(mode, date) }
+            val fromDuration = _listeningHistory.value.asSequence()
+                .mapNotNull { (k, _) -> parseHistoryDateKeyOrNull(k) }
+                .map { date -> normalizeHistoryDate(mode, date) }
+
+            val available = (fromPlayback + fromDuration + sequenceOf(todayNormalized))
+                .distinct()
+                .sorted()
+                .toList()
+
+            _historyAvailableDates.value = available
+            _historySelectedDate.value = normalizeHistoryDate(mode, _historySelectedDate.value)
+            if (clampSelectedDate) {
+                clampSelectedDateToAvailable()
+            }
+        }
+    }
+
+    private val _currentHistoryStats = MutableStateFlow(MvExtendedHistoryStats())
+    val currentHistoryStats: StateFlow<MvExtendedHistoryStats> = _currentHistoryStats.asStateFlow()
+
+    private val _historyStatsCache = MutableStateFlow<Map<LocalDate, MvExtendedHistoryStats>>(emptyMap())
+    val historyStatsCache: StateFlow<Map<LocalDate, MvExtendedHistoryStats>> = _historyStatsCache.asStateFlow()
+
+    /** 相邻日期预取的防抖 Job；连续切日期时取消上一次，避免算一堆用不上的区间。 */
+    private var historyAdjacentJob: Job? = null
+
+    fun updateHistoryStats() {
+        val mode = _historyViewMode.value
+        val date = normalizeHistoryDate(_historyViewMode.value, _historySelectedDate.value)
+        val history = _playbackHistory.value
+        val durationMap = _listeningHistory.value
+        val playCounts = _dailyPlayCounts.value
+
+        scope.launch(Dispatchers.Default) {
+            val currentStats = computeHistoryStatsForDate(mode, date, history, durationMap, playCounts)
+            _currentHistoryStats.value = currentStats
+            _historyStatsCache.value = mapOf(date to currentStats)
+        }
+
+        val adjacentDates = buildList {
+            val prev = when (mode) {
+                MvHistoryViewMode.DAY -> date.minusDays(1)
+                MvHistoryViewMode.WEEK -> date.minusWeeks(1)
+                MvHistoryViewMode.MONTH -> date.minusMonths(1)
+                MvHistoryViewMode.YEAR -> date.minusYears(1)
+            }
+            val next = when (mode) {
+                MvHistoryViewMode.DAY -> date.plusDays(1)
+                MvHistoryViewMode.WEEK -> date.plusWeeks(1)
+                MvHistoryViewMode.MONTH -> date.plusMonths(1)
+                MvHistoryViewMode.YEAR -> date.plusYears(1)
+            }
+            add(normalizeHistoryDate(mode, prev))
+            add(normalizeHistoryDate(mode, next))
+        }.distinct()
+
+        historyAdjacentJob?.cancel()
+        historyAdjacentJob = scope.launch(Dispatchers.Default) {
+            delay(300)
+            val cache = _historyStatsCache.value.toMutableMap()
+            for (d in adjacentDates) {
+                if (!cache.containsKey(d)) {
+                    cache[d] = computeHistoryStatsForDate(mode, d, history, durationMap, playCounts)
+                }
+            }
+            _historyStatsCache.value = cache
+        }
+    }
+
+    /** 本月听歌摘要（「我的」页本月卡片用）。 */
+    val thisMonthListeningSummary: StateFlow<MvMonthListeningSummary> = combine(
+        _playbackHistory,
+        _listeningHistory,
+        _dailyPlayCounts,
+    ) { history, durationMap, playCounts ->
+        val zoneId = ZoneId.systemDefault()
+        val start = YearMonth.now().atDay(1)
+        val endExclusive = start.plusMonths(1)
+
+        val mapByDate = durationMap.asSequence()
+            .mapNotNull { (k, v) -> parseHistoryDateKeyOrNull(k)?.let { d -> d to v } }
+            .filter { (d, _) -> !d.isBefore(start) && d.isBefore(endExclusive) }
+            .toMap()
+
+        val fromRecords = history.count { record ->
+            val d = Instant.ofEpochMilli(record.timestamp).atZone(zoneId).toLocalDate()
+            !d.isBefore(start) && d.isBefore(endExclusive)
+        }
+        val fromLedger = sumDailyPlayCounts(playCounts, start..start.plusMonths(1).minusDays(1))
+
+        MvMonthListeningSummary(
+            durationMs = mapByDate.values.sum(),
+            playCount = resolveHistoryPlayCount(fromRecords, fromLedger),
+        )
+    }.stateIn(scope, SharingStarted.Eagerly, MvMonthListeningSummary())
+
+    private val _listeningStats = MutableStateFlow(MvListeningStatistics())
+    val listeningStats: StateFlow<MvListeningStatistics> = _listeningStats.asStateFlow()
+
+    /** 全时段统计（「所有统计」页 / 总览卡用）。与 MGAide 同口径：不同歌曲按 identityKey（只看标题+歌手）。 */
+    fun updateStatistics() {
+        scope.launch(Dispatchers.Default) {
+            val history = _playbackHistory.value
+            val durationMap = _listeningHistory.value
+
+            val totalDuration = durationMap.values.sum()
+            // 明细有 MAX_UI_RECORDS 上限，累计次数取账本与明细的较大者
+            val totalPlayed = resolveHistoryPlayCount(history.size, sumDailyPlayCounts(_dailyPlayCounts.value, null))
+            val uniqueCount = history.map { it.item.identityKey() }.distinct().size
+
+            val timeDist = mutableMapOf("凌晨" to 0, "上午" to 0, "下午" to 0, "晚上" to 0)
+            history.forEach { record ->
+                val hour = LocalDateTime.ofInstant(Instant.ofEpochMilli(record.timestamp), ZoneId.systemDefault()).hour
+                when (hour) {
+                    in 0..5 -> timeDist["凌晨"] = (timeDist["凌晨"] ?: 0) + 1
+                    in 6..11 -> timeDist["上午"] = (timeDist["上午"] ?: 0) + 1
+                    in 12..17 -> timeDist["下午"] = (timeDist["下午"] ?: 0) + 1
+                    else -> timeDist["晚上"] = (timeDist["晚上"] ?: 0) + 1
+                }
+            }
+
+            val playCounts = history.groupingBy { it.item.identityKey() }.eachCount()
+
+            _listeningStats.value = MvListeningStatistics(
+                totalDurationMs = totalDuration,
+                totalSongsPlayed = totalPlayed,
+                totalUniqueSongs = uniqueCount,
+                timeDistribution = timeDist,
+                songPlayCounts = playCounts,
+            )
+        }
+    }
+
+    init {
+        loadJob = scope.launch(Dispatchers.IO) { load() }
     }
 
     // ── 会话 ───────────────────────────────────────────────────────────
@@ -268,7 +531,7 @@ internal class MusicPlaybackHistory(
                 val delta = (now - lastTickAt).coerceIn(0L, 5_000L)
                 lastTickAt = now
                 tick(delta)
-                refreshProjections()
+                refreshProjections(live = true)
                 persistPeriodic()
             }
         }

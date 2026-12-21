@@ -40,6 +40,20 @@ sealed interface Route : top.yukonga.miuix.kmp.nav.core.NavKey {
     @Serializable
     data class PlaylistDetail(val id: String, val fallbackName: String) : Route
 
+    // ── 我的 ──────────────────────────────────────────────────────────────
+
+    /** 听歌记录页（日 / 周 / 月 / 年视图 + 时间线） */
+    @Serializable
+    data object ListeningHistory : Route
+
+    /** 全部听歌统计（「所有统计」页） */
+    @Serializable
+    data object AllListeningStats : Route
+
+    /** 我的收藏页（分组列表） */
+    @Serializable
+    data object FavoritesDetail : Route
+
     // ── Settings ──────────────────────────────────────────────────────────
 
     @Serializable

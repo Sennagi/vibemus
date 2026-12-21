@@ -147,8 +147,10 @@ internal fun LazyListScope.mineContent(
     morphingPlaylistId: String? = null,
     /** 打开歌单详情；[bounds] 取卡片窗口矩形（一镜到底起点），返回 Rect.Zero 时走普通推入。 */
     onOpenPlaylist: (playlist: com.sennagiapp.mgaide.data.mine.MinePlaylist, bounds: () -> Rect) -> Unit = { _, _ -> },
-    onOpenHistory: () -> Unit,
-    onOpenFavorites: () -> Unit,
+    /** 打开听歌记录页；[bounds] 取卡片窗口矩形（一镜到底起点），返回 Rect.Zero 时走普通推入。 */
+    onOpenHistory: (bounds: () -> Rect) -> Unit,
+    /** 打开我的收藏页；[bounds] 同上。 */
+    onOpenFavorites: (bounds: () -> Rect) -> Unit,
     onOpenLibrary: () -> Unit,
 ) {
     // ── 头部：头像 / 昵称（MGAide MineScreen 头像区同款） ──
@@ -244,8 +246,8 @@ internal fun LazyListScope.mineContent(
             onOpenCard = { id, bounds ->
                 val base = mineWidgetBaseId(id)
                 when {
-                    base == "history" -> onOpenHistory()
-                    base == "favorites" -> onOpenFavorites()
+                    base == "history" -> onOpenHistory(bounds)
+                    base == "favorites" -> onOpenFavorites(bounds)
                     base == "library" -> onOpenLibrary()
                     base == "playlists" -> onCreatePlaylistClick()
                     isMinePlaylistId(base) -> playlists.firstOrNull { it.id == base }?.let { onOpenPlaylist(it, bounds) }

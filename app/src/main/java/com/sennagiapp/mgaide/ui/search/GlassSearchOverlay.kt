@@ -47,12 +47,17 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
@@ -62,9 +67,13 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
+import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.sennagiapp.mgaide.ui.i18n.tr
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
@@ -319,4 +328,56 @@ internal fun rememberGlassSearchBarAlpha(expanded: Boolean): State<Float> {
         },
         label = "glassSearchTopBarAlpha",
     ) { if (it) 0f else 1f }
+}
+
+/**
+ * 原顶栏进入搜索态的退场：淡出 + 缩到 0.9 + 50px 模糊。
+ *
+ * 必须用 `drawWithCache` 手动录一层带 halo 的 GraphicsLayer：
+ * 直接给节点加 blur 会被裁掉阴影和模糊边缘。
+ */
+@Composable
+internal fun Modifier.glassSearchBarTransition(expanded: Boolean, barAlpha: () -> Float): Modifier {
+    val density = LocalDensity.current
+    val layerOutset = remember(density) {
+        val shadow = GlassShadows.Regular
+        val shadowOutset =
+            ((shadow.radius + maxOf(abs(shadow.offsetX), abs(shadow.offsetY))) / GlassDefaults.SourceDensity).dp
+        // 阴影与最大模糊全程都要留出固定 halo，否则退场过程会被裁边
+        with(density) { shadowOutset.toPx() } + SEARCH_TOP_BAR_BLUR_RADIUS * 3f
+    }
+    val transition = updateTransition(expanded, label = "glassSearchTopBar")
+    val scale = transition.animateFloat(
+        transitionSpec = { tween(400, easing = SearchModeEasing) },
+        label = "glassSearchTopBarScale",
+    ) { if (it) 0.9f else 1f }
+    val blur = transition.animateFloat(
+        transitionSpec = { tween(if (targetState) 150 else 120, easing = LinearEasing) },
+        label = "glassSearchTopBarBlur",
+    ) { if (it) SEARCH_TOP_BAR_BLUR_RADIUS else 0f }
+    return drawWithCache {
+        val layer = obtainGraphicsLayer()
+        val halo = ceil(layerOutset).toInt()
+        val layerSize = IntSize(size.width.toInt() + halo * 2, size.height.toInt() + halo * 2)
+        onDrawWithContent {
+            val opacity = barAlpha().coerceIn(0f, 1f)
+            val currentScale = scale.value
+            val currentBlur = blur.value
+            if (opacity > 0f) {
+                if (opacity == 1f && currentScale == 1f && currentBlur == 0f) {
+                    drawContent()
+                } else {
+                    layer.record(density = this@drawWithCache, size = layerSize) {
+                        translate(halo.toFloat(), halo.toFloat()) { this@record.drawContent() }
+                    }
+                    layer.alpha = opacity
+                    layer.scaleX = currentScale
+                    layer.scaleY = currentScale
+                    layer.renderEffect =
+                        if (currentBlur > 0.5f) BlurEffect(currentBlur, currentBlur, TileMode.Decal) else null
+                    translate(-halo.toFloat(), -halo.toFloat()) { drawLayer(layer) }
+                }
+            }
+        }
+    }
 }

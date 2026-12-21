@@ -147,6 +147,29 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun deletePlaybackRecord(timestamp: Long) = history.deletePlaybackRecord(timestamp)
     fun deletePlaybackRecordsByStableKey(stableKey: String) = history.deletePlaybackRecordsByStableKey(stableKey)
 
+    // ── 听歌记录页视图状态（与 MGAide MusicViewModel 同名同型）────────────
+
+    internal typealias HistoryViewMode = MvHistoryViewMode
+    internal typealias ExtendedHistoryStats = MvExtendedHistoryStats
+    internal typealias ListeningStatistics = MvListeningStatistics
+    internal typealias MonthListeningSummary = MvMonthListeningSummary
+    internal typealias PlaybackRecord = com.sennagiapp.mgaide.data.model.PlaybackRecord
+
+    val historyViewMode: StateFlow<HistoryViewMode> get() = history.historyViewMode
+    val historySelectedDate: StateFlow<java.time.LocalDate> get() = history.historySelectedDate
+    val historyAvailableDates: StateFlow<List<java.time.LocalDate>> get() = history.historyAvailableDates
+
+    fun setHistoryViewMode(mode: HistoryViewMode) = history.setHistoryViewMode(mode)
+    fun resetHistoryToToday() = history.resetHistoryToToday()
+    fun setHistorySelectedDate(date: java.time.LocalDate) = history.setHistorySelectedDate(date)
+    fun nextHistoryDate() = history.nextHistoryDate()
+    fun prevHistoryDate() = history.prevHistoryDate()
+
+    val currentHistoryStats: StateFlow<ExtendedHistoryStats> get() = history.currentHistoryStats
+    val historyStatsCache: StateFlow<Map<java.time.LocalDate, ExtendedHistoryStats>> get() = history.historyStatsCache
+    val thisMonthListeningSummary: StateFlow<MonthListeningSummary> get() = history.thisMonthListeningSummary
+    val listeningStats: StateFlow<ListeningStatistics> get() = history.listeningStats
+
     // ── UI 杂项状态（原版遗留，播放页/底部栏仍在用）────────────────────
 
     private val _selectedBottomTabIndex = MutableStateFlow(0)
