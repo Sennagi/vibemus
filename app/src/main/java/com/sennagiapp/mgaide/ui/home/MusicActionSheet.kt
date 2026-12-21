@@ -210,7 +210,8 @@ private fun buildBilibiliVideoDeepLink(bvId: String?, bvLink: String?): String? 
     return if (page != null) "$base?page=$page" else base
 }
 
-typealias ShareButtonState = com.sennagiapp.mgaide.download.ShareButtonState
+/** 分享 / 下载按钮的状态（原在 download 包，本地播放器只用到分享）。 */
+enum class ShareButtonState { Idle, Downloading, Success }
 
 val LocalTemplateActionSheetDismiss = staticCompositionLocalOf<(after: () -> Unit) -> Unit> { { after -> after() } }
 
@@ -451,9 +452,6 @@ fun MusicActionSheet(
     isFavorite: Boolean,
     shareButtonState: ShareButtonState,
     shareProgress: Float,
-    downloadState: ShareButtonState = ShareButtonState.Idle,
-    downloadProgress: Float = 0f,
-    isDownloaded: Boolean = false,
     backdrop: LayerBackdrop? = null,
     onDismissRequest: () -> Unit,
     onPlayClick: () -> Unit,
@@ -461,21 +459,8 @@ fun MusicActionSheet(
     /** 2026-12-15 新增：收藏行下方「添加到歌单」（与音乐库「添加到」同一套歌单选择能力）。 */
     onAddToPlaylistSheetClick: () -> Unit = {},
     onFavoriteClick: () -> Unit,
-    onDownloadClick: () -> Unit,
     onShareClick: () -> Unit,
     onShareCancelClick: () -> Unit,
-    showEditButton: Boolean = false,
-    onEditClick: () -> Unit = {},
-    // 冷藏：歌曲当前是否处于冷藏中（决定行文案是"冷藏"还是"立刻解冻"）
-    isColdStored: Boolean = false,
-    // 冷藏剩余毫秒数（未冷藏为 null）。用于行 summary 展示剩余时长
-    coldStorageRemainingMs: Long? = null,
-    // 永久冷藏（解锁时间哨兵 Long.MAX_VALUE）：行 summary 显示"永久冷藏"而非倒计时
-    coldStoragePermanent: Boolean = false,
-    // 点击冷藏行：调起全局共享的“冷藏模式”弹窗（NavGraph 层的 ColdStorageDialog）。null = 未接入时隐藏该行
-    onColdStorageClick: (() -> Unit)? = null,
-    // 立刻解冻（已冷藏时显示该行）
-    onUnfreezeClick: (() -> Unit)? = null,
     // 点击专辑图：放大查看封面（null = 不显示该交互，点击无反应）
     onViewCover: (() -> Unit)? = null,
     /**
@@ -553,16 +538,6 @@ fun MusicActionSheet(
     val isTabletForInset = LocalConfiguration.current.smallestScreenWidthDp >= 600
 
 
-    fun formatRemaining(ms: Long): String {
-        val totalSec = (ms / 1000L).coerceAtLeast(0L)
-        val h = totalSec / 3600
-        val m = (totalSec % 3600) / 60
-        val s = totalSec % 60
-        val hourUnit = tr("小时", ja = "時間", en = "h", hk = "小時")
-        val minUnit = tr("分", ja = "分", en = "m", hk = "分")
-        val secUnit = tr("秒", ja = "秒", en = "s", hk = "秒")
-        return if (h > 0) "$h$hourUnit$m$minUnit" else if (m > 0) "$m$minUnit$s$secUnit" else "$s$secUnit"
-    }
 
     MgaideBlurBottomSheet(
         // visible=false 时整体隐藏（查看页压栈期间），但不改写 showSheet ——
@@ -646,7 +621,7 @@ fun MusicActionSheet(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // 专辑图：可点击放大（onViewCover 非空时才有按压反馈）
+                    // 专辑图：onViewCover 非空时才有按压反馈
                     val coverInteraction = remember { MutableInteractionSource() }
                     AsyncImage(
                         model = musicItem.cover,
@@ -655,8 +630,6 @@ fun MusicActionSheet(
                         modifier = Modifier
                             .size(56.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            // 上报窗口坐标：媒体查看器入场飞行的起点
-                            .viewerThumbRect(musicItem.cover, cornerRadius = 8.dp)
                             .then(
                                 if (onViewCover != null) {
                                     Modifier.clickable(
@@ -749,32 +722,6 @@ fun MusicActionSheet(
                 },
             )
 
-            val downloadRow = RowAction(
-                iconVector = MgaideIcons.Download,
-                iconTint = if (isDownloaded) actionIconTint.copy(alpha = 0.5f) else actionIconTint,
-                label = when {
-                    isDownloaded -> tr("已下载", ja = "ダウンロード済み", en = "Downloaded", hk = "已下載")
-                    downloadState == ShareButtonState.Downloading -> tr("下载中...", ja = "ダウンロード中...", en = "Downloading...", hk = "下載緊...")
-                    downloadState == ShareButtonState.Success -> tr("下载完成", ja = "ダウンロード完了", en = "Downloaded", hk = "下載完成")
-                    else -> tr("下载", ja = "ダウンロード", en = "Download", hk = "下載")
-                },
-                // ⚠️ 下载中不走禁用态（2026-10-24 用户口径：颜色不要变，黑就黑）——
-                // BasicComponent 禁用态会把文字变灰；防重复下载由 onDownloadClick 内部守卫负责
-                enabled = true,
-                endSlot = if (downloadState == ShareButtonState.Downloading || downloadState == ShareButtonState.Success) {
-                    {
-                        CircularProgressIndicator(
-                            progress = { if (downloadState == ShareButtonState.Success) 1f else downloadProgress.coerceIn(0f, 1f) },
-                            modifier = Modifier.size(22.dp),
-                            color = MiuixTheme.colorScheme.onSurface,
-                            strokeWidth = 3.dp,
-                            trackColor = Color.Transparent,
-                        )
-                    }
-                } else null,
-                onClick = onDownloadClick,
-            )
-
             val shareRow = RowAction(
                 iconVector = if (shareButtonState == ShareButtonState.Downloading) MgaideIcons.Close else MgaideIcons.Share,
                 iconTint = actionIconTint,
@@ -796,47 +743,6 @@ fun MusicActionSheet(
                 onClick = {
                     if (shareButtonState == ShareButtonState.Downloading) onShareCancelClick()
                     else onShareClick()
-                },
-            )
-
-            val bvId = musicItem.bvId
-            val bvLink = musicItem.bvLink
-            val bilibiliVisible = !bvId.isNullOrBlank() || !bvLink.isNullOrBlank()
-            val bilibiliRow = RowAction(
-                iconRes = AppIcons.ResId_Bilibili,
-                iconTint = if (bilibiliVisible) Color(0xFF00A1D6) else actionIconTint.copy(alpha = 0.5f),
-                label = tr("在哔哩哔哩打开", ja = "bilibili で開く", en = "Open in bilibili", hk = "喺嗶哩嗶哩開啟"),
-                enabled = bilibiliVisible,
-                onClick = {
-                    val deepLink = buildBilibiliVideoDeepLink(bvId, bvLink)
-                    if (deepLink != null) tryOpenUri(context, deepLink)
-                },
-            )
-
-            // 网易云（2026-12-09 用户「歌曲详情页新增网易云跳转，我们的json里有链接的」）。
-            //
-            // 链接来源就是曲库 JSON 里的 `wyyLink`（与听歌记录上报同一份数据，见
-            // NetEaseReporter）——不再按标题歌手去搜，那样经常搜到翻唱。
-            //
-            // 跳转顺序：先试网易云 App 的 scheme（`orpheus://song/<id>`，装了就直接进歌），
-            // 失败再退回 https 网页。短链（163cn.tv）同步解析不出 id，直接走网页。
-            val wyyLink = musicItem.wyyLink?.trim().orEmpty()
-            val neteaseSongId = com.sennagiapp.mgaide.data.netease.NeteaseClient.songIdFromLink(wyyLink)
-            val neteaseVisible = wyyLink.isNotBlank()
-            val neteaseRow = RowAction(
-                iconRes = AppIcons.ResId_Netease,
-                iconTint = if (neteaseVisible) Color(0xFFC20C0C) else actionIconTint.copy(alpha = 0.5f),
-                label = tr("在网易云音乐打开", ja = "NetEase Cloud Music で開く", en = "Open in NetEase Music", hk = "喺網易雲音樂開啟"),
-                enabled = neteaseVisible,
-                onClick = {
-                    if (neteaseSongId > 0L) {
-                        // 先 App scheme，失败退回网页（两者都失败则什么也不做）
-                        if (!tryOpenUri(context, "orpheus://song/$neteaseSongId")) {
-                            tryOpenUri(context, wyyLink)
-                        }
-                    } else {
-                        tryOpenUri(context, wyyLink)
-                    }
                 },
             )
 
@@ -877,62 +783,14 @@ fun MusicActionSheet(
                 },
             )
 
-            val editRow = RowAction(
-                iconVector = MgaideIcons.Edit,
-                iconTint = actionIconTint,
-                label = tr("编辑", ja = "編集", en = "Edit", hk = "編輯"),
-                onClick = {
-                    pendingAction = onEditClick
-                    showSheet = false
-                },
-            )
-
-            // 冷藏行：与播放界面长按收藏同一弹窗（ColdStorageDialog）。
-            // 已冷藏 → 显示剩余时长并提供“立刻解冻”；未冷藏 → 点击调起冷藏弹窗。
-            val coldStorageRow = if (onColdStorageClick != null) {
-                if (isColdStored) {
-                    RowAction(
-                        iconVector = MgaideIcons.Show,
-                        iconTint = Color(0xFF64B5F6),
-                        label = tr("立刻解冻", ja = "今すぐ解凍", en = "Unfreeze now", hk = "即刻解凍"),
-                        summary = if (coldStoragePermanent) {
-                            tr("永久冷藏", ja = "永久に保管", en = "Cold storage forever", hk = "永久冷藏")
-                        } else {
-                            coldStorageRemainingMs?.let { tr("冷藏剩余 ${formatRemaining(it)}", ja = "残り ${formatRemaining(it)}", en = "${formatRemaining(it)} left", hk = "冷藏剩餘 ${formatRemaining(it)}") }
-                        },
-                        onClick = {
-                            onUnfreezeClick?.invoke()
-                            pendingAction = onDismissRequest
-                            showSheet = false
-                        },
-                    )
-                } else {
-                    RowAction(
-                        iconVector = MgaideIcons.Hide,
-                        iconTint = actionIconTint,
-                        label = tr("冷藏", ja = "保管", en = "Cold storage", hk = "冷藏"),
-                        onClick = {
-                            // 直接调起播放界面同款"冷藏模式"弹窗（全局共享实例，NavGraph 层）
-                            onColdStorageClick?.invoke()
-                        },
-                    )
-                }
-            } else null
-
             val rows = buildList {
                 add(playRow)
                 add(addToNextRow)
-                add(downloadRow)
                 add(favoriteRow)
-                // 2026-12-15：添加到歌单紧跟收藏（用户口径「收藏下面」），冷藏在它后面
+                // 添加到歌单紧跟收藏
                 add(addToPlaylistRow)
                 // 冷藏入口紧跟收藏（用户口径 2026-10-24：长按收藏的旧入口已移除，改在这里）
-                coldStorageRow?.let { add(it) }
-                if (showEditButton) add(editRow)
                 add(shareRow)
-                add(bilibiliRow)
-                // 2026-12-09：网易云跳转紧跟 B 站跳转（两个都是"去平台看原曲"的同类操作）
-                add(neteaseRow)
             }
 
                 Card(

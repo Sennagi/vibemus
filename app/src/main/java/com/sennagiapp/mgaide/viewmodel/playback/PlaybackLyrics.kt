@@ -129,22 +129,23 @@ internal class PlaybackLyrics(
         }
     }
 
-    /** 读本地/已缓存歌词文本（http / content / file / 裸路径）；空串表示读不到。 */
+    /** 读本地歌词文本（content / file / 裸路径，也兼容 http 以防用户手动填在线歌词）；空串表示读不到。 */
     private fun readLocalLyricText(url: String?): String {
         if (url.isNullOrBlank()) return ""
-        return when {
-            url.startsWith("http") -> java.net.URL(url).readText()
-            // SAF 缓存目录里的歌词只有 content URI，没有文件路径
-            url.startsWith("content://") -> app.contentResolver
-                .openInputStream(Uri.parse(url))
-                ?.use { it.readBytes().toString(Charsets.UTF_8) }
-                .orEmpty()
-            url.startsWith("file://") ->
-                java.io.File(Uri.parse(url).path.orEmpty())
-                    .takeIf { it.exists() }?.readText().orEmpty()
-            else ->
-                java.io.File(url).takeIf { it.exists() }?.readText().orEmpty()
-        }
+        return runCatching {
+            when {
+                url.startsWith("http") -> java.net.URL(url).readText()
+                url.startsWith("content://") -> app.contentResolver
+                    .openInputStream(Uri.parse(url))
+                    ?.use { it.readBytes().toString(Charsets.UTF_8) }
+                    .orEmpty()
+                url.startsWith("file://") ->
+                    java.io.File(Uri.parse(url).path.orEmpty())
+                        .takeIf { it.exists() }?.readText().orEmpty()
+                else ->
+                    java.io.File(url).takeIf { it.exists() }?.readText().orEmpty()
+            }
+        }.getOrDefault("")
     }
 
     // 与界面逐字歌词的 1s 提前量一致，保证车机与手机屏显示同一行

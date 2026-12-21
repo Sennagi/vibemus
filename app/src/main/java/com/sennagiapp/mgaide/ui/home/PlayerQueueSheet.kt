@@ -71,12 +71,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
-import com.sennagiapp.mgaide.ui.mine.nexioSheetBottomCropCompensationDp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
@@ -786,3 +786,16 @@ private fun queueSwipeRedAlpha(offsetPx: Float, thresholdPx: Float): Float {
     // 全程都是渐变的（用户要的是"滑得越多才越红"，不是到阈值一档跳满）。
     return (abs(offsetPx) / (thresholdPx * 1.4f)).coerceIn(0f, 1f)
 }
+
+/**
+ * NexioUI 把整张弹窗卡贴底对齐后再下移「状态栏 + 5dp」，卡底会探出屏幕这段距离 ——
+ * 内容末尾必须补回，否则最后一件东西贴住屏幕底缘、压手势条。
+ * 平板走居中悬浮矩形，无此裁切。（原在 ui.mine.MineCardSheets，随掏空迁到此处。）
+ */
+@Composable
+private fun nexioSheetBottomCropCompensationDp(): Dp =
+    if (LocalConfiguration.current.smallestScreenWidthDp >= 600) {
+        0.dp
+    } else {
+        WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 5.dp
+    }

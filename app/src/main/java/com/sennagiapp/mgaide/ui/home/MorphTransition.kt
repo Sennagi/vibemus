@@ -1072,3 +1072,33 @@ internal fun MorphPageBackdrop(
         }
     }
 }
+
+// ── 阻尼行程（从原 ViewerFlight.kt 迁入）────────────────────────────────
+// 一镜到底的预测性返回复用媒体查看器那套手感：自由区内 1:1 跟手，
+// 之后按指数衰减无限逼近上限，表现为「到极限位置推不动」。
+
+/** 跟手区占参考长度的比例（此区间内 1:1 跟随，不阻尼） */
+private const val DAMP_FREE_START = 0.18f
+
+/** 位移上限占参考长度的比例（阻尼后无限逼近此值） */
+private const val DAMP_MAX_RATIO = 0.42f
+
+/** 衰减尺度：越小越早进入"拖不动"状态 */
+private const val DAMP_DECAY_SCALE = 0.55f
+
+internal fun dampedDragOffset(raw: Float, height: Float): Float {
+    if (height <= 0f || raw <= 0f) return 0f
+    val free = height * DAMP_FREE_START
+    if (raw <= free) return raw
+    val over = raw - free
+    val extraMax = height * (DAMP_MAX_RATIO - DAMP_FREE_START)
+    val decayed = extraMax * (1f - kotlin.math.exp(-over / (extraMax * DAMP_DECAY_SCALE)))
+    return free + decayed
+}
+
+/** 把手指原始位移换算成「已走完多少行程」（0..1，永远到不了 1）。 */
+internal fun dampedTravelRatio(raw: Float, reference: Float): Float {
+    if (reference <= 0f || raw <= 0f) return 0f
+    val damped = dampedDragOffset(raw, reference)
+    return (damped / (reference * DAMP_MAX_RATIO)).coerceIn(0f, 1f)
+}

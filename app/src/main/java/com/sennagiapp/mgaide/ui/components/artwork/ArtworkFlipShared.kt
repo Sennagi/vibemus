@@ -11,8 +11,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import coil.imageLoader
 import coil.request.ImageRequest
-import com.sennagiapp.mgaide.data.local.FieldCache
-import com.sennagiapp.mgaide.data.local.SongCache
 import com.sennagiapp.mgaide.data.model.MusicItem
 import kotlinx.coroutines.delay
 
@@ -86,17 +84,9 @@ fun rememberArtworkBitmap(
             bitmap = null
             return@LaunchedEffect
         }
-        // 切歌"先切封面后等歌"（2026-10-24 用户口径）：请求源先解析本地缓存
-        // （播放缓存条目封面 → 字段缓存池），命中则 Coil 走本地文件解码——零网络、
-        // 翻转翻出的直接就是新封面；未命中才回落在线 URL（启动预热通常已填上）。
-        val stable = song?.stableKey().orEmpty()
-        val localCover = (
-            if (stable.isNotBlank()) SongCache.coverUri(context, stable)?.toString() else null
-            ) ?: FieldCache.cachedOrNull(context, FieldCache.KIND_COVER, url)?.let {
-                android.net.Uri.fromFile(it).toString()
-            }
+        // 本地播放器：cover 就是 MediaStore 专辑图 content URI，直接交给 Coil
         val request = ImageRequest.Builder(context)
-            .data(localCover ?: url)
+            .data(url)
             .crossfade(false)
             .size(imageSize)
             .allowHardware(false)

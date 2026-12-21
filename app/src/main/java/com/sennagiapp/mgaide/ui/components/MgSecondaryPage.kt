@@ -8,6 +8,7 @@ import com.sennagiapp.mgaide.ui.home.rememberIsWideUi
 import com.sennagiapp.mgaide.ui.theme.rgbGradientPageBase
 
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
@@ -622,7 +623,7 @@ private fun MgListPageBody(
                                 }
                             val editingNav = editingNavigationIcon
                             if (editingNav != null) {
-                                com.sennagiapp.mgaide.ui.home.MgTopBarEditCrossfade(
+                                MgTopBarEditCrossfade(
                                     editMode = slotEditing,
                                     // 这一处槽位里恒只有一个按钮，间距保持默认 0
                                     normal = { normalNav() },
@@ -638,7 +639,7 @@ private fun MgListPageBody(
                             // 组件这一个节点，spacedBy 对它无效（2026-12-13「搜索和排序重叠」的根因）。
                             {
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    com.sennagiapp.mgaide.ui.home.MgTopBarEditCrossfade(
+                                    MgTopBarEditCrossfade(
                                         editMode = slotEditing,
                                         itemSpacing = 10.dp,
                                         normal = { actions?.invoke(this) },
@@ -1122,3 +1123,43 @@ val LocalSecondaryPageBackdrop = androidx.compose.runtime.compositionLocalOf<Lay
  */
 val currentSecondaryPageBackdrop: androidx.compose.runtime.MutableState<LayerBackdrop?> =
     androidx.compose.runtime.mutableStateOf(null)
+
+/**
+ * 顶栏「浏览态 ↔ 编辑态」交叉淡入（从原 HomeTopBar.kt 迁入）。
+ *
+ * 这是一个 AnimatedContent，会把传入的整组按钮包成**一个**节点，所以有多个按钮的槽位
+ * 要把间距传进来，在组件内部的 Row 上排开，外层 Row 的 spacedBy 对它是无效的。
+ */
+@Composable
+internal fun MgTopBarEditCrossfade(
+    editMode: Boolean,
+    modifier: Modifier = Modifier,
+    itemSpacing: Dp = 0.dp,
+    normal: @Composable RowScope.() -> Unit,
+    editing: @Composable RowScope.() -> Unit,
+) {
+    androidx.compose.animation.AnimatedContent(
+        targetState = editMode,
+        transitionSpec = {
+            (
+                androidx.compose.animation.fadeIn(
+                    androidx.compose.animation.core.tween(220, delayMillis = 60, easing = FastOutSlowInEasing)
+                ) + androidx.compose.animation.scaleIn(
+                    initialScale = 0.92f,
+                    animationSpec = androidx.compose.animation.core.tween(220, delayMillis = 60, easing = FastOutSlowInEasing),
+                )
+                ) togetherWith androidx.compose.animation.fadeOut(
+                    androidx.compose.animation.core.tween(140, easing = FastOutSlowInEasing)
+                )
+        },
+        modifier = modifier,
+        label = "topBarEditCrossfade",
+    ) { isEditing ->
+        androidx.compose.foundation.layout.Row(
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(itemSpacing),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            if (isEditing) editing() else normal()
+        }
+    }
+}

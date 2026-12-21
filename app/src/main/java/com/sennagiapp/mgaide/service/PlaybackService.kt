@@ -62,15 +62,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         // 拔出有线耳机 / 断开蓝牙耳机时自动暂停播放
-        // 网易云播客直链按需解析：ExoPlayer 打开 outer/url 时才跟随重定向取 CDN 直链
-        // （点播哪首解析哪首，秒开；队列构建零网络请求）。其它 URI 原样透传。
-        val upstreamFactory = androidx.media3.datasource.DefaultDataSource.Factory(this)
-        val resolvingFactory = androidx.media3.datasource.DataSource.Factory {
-            NeteaseResolvingDataSource(upstreamFactory.createDataSource())
-        }
-
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(resolvingFactory))
             .setHandleAudioBecomingNoisy(true)
             // 音频焦点（2026-10-30 用户口径："新增一个播放功能，允许同时播放，默认关闭，
             // 关闭时其它应用播放时自动停止本应用播放"）：
@@ -135,20 +127,7 @@ class PlaybackService : MediaSessionService() {
         )
 
         val forwardingPlayer = object : androidx.media3.common.ForwardingPlayer(player) {
-            /** 未登录每日播放限制（2026-12-16）：通知栏/耳机等外部起播绕过控制器时在此兜底。
-             *  已由控制器计过额的同一首会命中 ALLOW_SAME_DAY，不重复占额度。 */
-            private fun servicePlayAllowed(): Boolean {
-                val key = currentMediaItem?.mediaId?.substringBefore("#").orEmpty()
-                if (key.isEmpty()) return true
-                val ok = com.sennagiapp.mgaide.data.playback.PlaybackLimit.tryConsume(
-                    this@PlaybackService, key
-                )
-                if (!ok) android.util.Log.i("PlaybackService", "未登录每日播放上限拦截: $key")
-                return ok
-            }
-
             override fun play() {
-                if (!servicePlayAllowed()) return
                 serviceFade.togglePlayPause(play = true)
             }
 
@@ -157,7 +136,6 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun setPlayWhenReady(playWhenReady: Boolean) {
-                if (playWhenReady && !servicePlayAllowed()) return
                 serviceFade.togglePlayPause(play = playWhenReady)
             }
 

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MG Aide</string>
+    <string name="app_name">VibeMus</string>
     <string name="town_assistant_shortcut_short">小镇助手</string>
     <string name="town_assistant_shortcut_long">打开小镇助手</string>
     <string name="servicedesc">MG Aide Card Service</string>

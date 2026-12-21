@@ -28,6 +28,10 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import top.yukonga.miuix.kmp.basic.Switch
+import androidx.compose.ui.draw.scale
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -535,4 +539,33 @@ internal fun SettingsThemeScreen(onBack: () -> Unit) {
 
     }
 
+}
+
+/** 主题页顶部的预览卡片：一枚放大 4.2 倍的开关，直观呈现当前配色（从原 SettingsActivity.kt 迁入）。 */
+@Composable
+internal fun HomePreview(
+    effectiveDarkTheme: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val containerShape = RoundedCornerShape(28.dp)
+    var checked by rememberSaveable { mutableStateOf(true) }
+    Surface(
+        color = MiuixTheme.colorScheme.surfaceContainer,
+        shape = containerShape,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .height(220.dp)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Switch(
+                checked = checked,
+                onCheckedChange = { checked = it },
+                modifier = Modifier.scale(4.2f)
+            )
+        }
+    }
 }

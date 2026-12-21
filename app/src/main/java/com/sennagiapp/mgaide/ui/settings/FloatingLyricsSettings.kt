@@ -35,6 +35,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
+import com.sennagiapp.mgaide.ui.components.MgColorPalette
 import com.sennagiapp.mgaide.ui.components.MgGlassDropdownPreference
 import com.sennagiapp.mgaide.ui.components.LocalSecondaryPageBackdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -71,9 +72,15 @@ import com.sennagiapp.mgaide.service.FloatingLyricsStylePrefs
 import com.sennagiapp.mgaide.service.rememberFloatingLyricsStyleState
 import com.sennagiapp.mgaide.ui.components.MgListPage
 import com.sennagiapp.mgaide.ui.components.MgSlider
-import com.sennagiapp.mgaide.ui.tools.DanmakuCustomPalettePicker
-import com.sennagiapp.mgaide.ui.tools.DanmakuSliderSettingCard
 import com.sennagiapp.mgaide.ui.i18n.tr
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import com.sennagiapp.mgaide.ui.components.MgGlassTabRow
 
 private const val FloatingLyricsPreviewOffsetMs = 1000L
 
@@ -353,6 +360,224 @@ private fun FloatingLyricsPreview(snapshot: FloatingLyricsSnapshot?, style: Floa
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 280.dp)
             )
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 以下两个设置控件原在 ui.tools.DanmakuSettingsComponents（随在线工具页删除），
+// 悬浮歌词设置页仍需要它们，迁至此处。
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+internal fun DanmakuSliderSettingCard(
+    glyph: String,
+    title: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    centerValue: Float? = null,
+    onValueChange: (Float) -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+        cornerRadius = 20.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .heightIn(min = 70.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ComposeColor.Gray.copy(alpha = 0.1f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = glyph,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Text(
+                    text = title,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 16.dp)
+                )
+
+                Surface(
+                    onClick = onReset,
+                    shape = CircleShape,
+                    color = MiuixTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = MgaideIcons.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            MgSlider(
+                value = value,
+                onValueChange = onValueChange,
+                valueRange = valueRange,
+                modifier = Modifier.fillMaxWidth(),
+                height = 28.dp
+            )
+        }
+    }
+}
+
+@Composable
+
+internal fun DanmakuTabsSettingCard(
+    title: String,
+    options: List<String>,
+    selectedIndex: Int,
+    onOptionSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+        cornerRadius = 20.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .heightIn(min = 86.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            // 2026-11-23 工具页子页面 tab 统一换 miuix 玻璃 tab（有轨道 → 玻璃有轨道变体）。
+            // 在卡片内部，拿不到顶栏背板，由 MgGlassTabRow 用页面底色兜底。
+            //
+            // 2026-12-02 用户要求「两个 tab 配色方案改成厦门页的打卡/收藏轨道 tab」：
+            // 处境与厦门页完全一致 —— 这组 tab 也嵌在 `surfaceContainer`（卡片色）的卡里，
+            // 默认配色（轨道 = 卡片色 / 滑块 = 背景色）会让轨道和身后卡面同色、糊成一片。
+            // 反色后：轨道 = 背景色（能看出轨道轮廓）、滑块 = 卡片色（选中块像从卡面上浮起）。
+            // 滑块与卡面同色后「选中」只剩文字能表达，故未选中文字弱化为
+            // onSurfaceContainerVariant（miuix 字段，不是 Material 的 onSurfaceVariant）。
+            MgGlassTabRow(
+                tabs = options,
+                selectedIndex = selectedIndex,
+                onSelect = onOptionSelected,
+                segmented = true,
+                trackColor = MiuixTheme.colorScheme.background,
+                indicatorColor = MiuixTheme.colorScheme.surfaceContainer,
+                selectedContentColor = MiuixTheme.colorScheme.onSurface,
+                contentColor = MiuixTheme.colorScheme.onSurfaceContainerVariant,
+            )
+        }
+    }
+}
+
+@Composable
+
+internal fun DanmakuCustomPalettePicker(
+    textColor: ComposeColor,
+    backgroundColor: ComposeColor,
+    onTextColorChange: (ComposeColor) -> Unit,
+    onBackgroundColorChange: (ComposeColor) -> Unit
+) {
+    var targetIndex by rememberSaveable { mutableStateOf(0) }
+
+    // 2026-12-19 用户「悬浮歌词页的轨道 tab 也像厦门页的一样从内嵌搬到外层吧，这个也有直角问题」。
+    // 与厦门页打卡/收藏 tab 同一根因：miuix 的 GlassSegmentedTabRow 轨道按固定 Height=40dp 构造
+    // GlassShape，嵌进带 padding 的卡内后实际布局高度与之不一致，shape 退化为直角矩形
+    //（详见 GlassTabs.kt 的说明）。现照厦门页同款把 tab **外置**到卡片上方作为兄弟节点：
+    // 不再被卡片 padding 改变布局尺寸，miuix 自带的 clip 正常生效 → 完整胶囊。
+    // 配色同时撤回 12-02 的反色参数（轨道 = 背景 / 滑块 = 卡片），改走 MgGlassTabRow 全局默认
+    //（miuix 主题自动用 miuix 原生 indicatorColor，其他主题实色 background）——与全 App 其他轨道 tab 一致。
+    // 本组件被悬浮歌词页 + 手持弹幕页（两处）共用，三处同步生效。
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        MgGlassTabRow(
+            tabs = listOf(
+                tr("文本", ja = "文字", en = "Text", hk = "文字"),
+                tr("背景", ja = "背景", en = "Background", hk = "背景")
+            ),
+            selectedIndex = targetIndex,
+            onSelect = { targetIndex = it },
+            segmented = true,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Card(
+            colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+            cornerRadius = 20.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 70.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = tr("调色板", ja = "カラーパレット", en = "Palette", hk = "調色板"),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // 2026-11-23 同上：调色板「文本/背景」换玻璃有轨道变体。
+                // 2026-12-19 已外置到卡片上方（见本函数开头说明），这里只剩调色板本体。
+                val currentColor = if (targetIndex == 0) textColor else backgroundColor
+                val onColorChanged: (ComposeColor) -> Unit = {
+                    if (targetIndex == 0) onTextColorChange(it)
+                    else onBackgroundColorChange(it)
+                }
+
+                MgColorPalette(
+                    color = currentColor,
+                    onColorChanged = onColorChanged,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }

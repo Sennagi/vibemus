@@ -39,8 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.changedToUp
@@ -58,12 +64,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.sennagiapp.mgaide.ui.home.dockFadeBlur
 import com.sennagiapp.mgaide.ui.i18n.tr
 import com.sennagiapp.mgaide.ui.theme.LocalAdvancedMaterialEnabled
 import kotlin.math.abs
@@ -778,3 +784,47 @@ internal const val LandscapeContentScale = 0.78f
 
 /** 整体离屏幕底缘的设计间距（导航栏 inset 之外的部分）。这是设计值，不是补偿值。 */
 private val LandscapeSeat = 6.dp
+
+/** dock 模糊的扩散余量：模糊与阴影会画出节点边界，采样时需向外扩这么多。 */
+private val DOCK_BLUR_HALO = 56.dp
+
+/**
+ * dock 收起/展开时的模糊 + 缩放 + 淡入淡出（从原 HomeScreen.kt 迁入）。
+ *
+ * 只用一个节点自绘：alpha / scale / 模糊全部交给同一层 GraphicsLayer，
+ * 这样先按 halo 扩画布再模糊，扩散部分不会被节点边界裁掉。
+ */
+internal fun Modifier.dockFadeBlur(
+    progress: () -> Float,
+    blurPx: () -> Float,
+    scale: () -> Float,
+    originY: Float = 1f,
+    originX: (nodeWidth: Int) -> Float = { 0.5f },
+): Modifier = this.drawWithCache {
+    val halo = DOCK_BLUR_HALO.toPx().toInt().coerceAtLeast(0)
+    val nodeW = size.width.toInt()
+    val nodeH = size.height.toInt()
+    val layerSize = IntSize(nodeW + halo * 2, nodeH + halo * 2)
+    val layer = obtainGraphicsLayer()
+    onDrawWithContent {
+        val p = progress()
+        val blur = blurPx()
+        val sc = scale()
+        if (p <= 0.001f && blur <= 0.5f) {
+            drawContent()
+        } else {
+            layer.record(density = this@drawWithCache, size = layerSize) {
+                translate(halo.toFloat(), halo.toFloat()) { this@record.drawContent() }
+            }
+            layer.alpha = (1f - p).coerceIn(0f, 1f)
+            if (blur > 0.5f) layer.renderEffect = BlurEffect(blur, blur, TileMode.Decal)
+            layer.pivotOffset = Offset(
+                halo + nodeW * originX(nodeW).coerceIn(0f, 1f),
+                halo + nodeH * originY,
+            )
+            layer.scaleX = sc
+            layer.scaleY = sc
+            translate(-halo.toFloat(), -halo.toFloat()) { drawLayer(layer) }
+        }
+    }
+}

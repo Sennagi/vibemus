@@ -11,8 +11,6 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.sennagiapp.mgaide.data.local.AppDispatchers
-import com.sennagiapp.mgaide.data.local.SongCache
-import com.sennagiapp.mgaide.data.model.FMData
 import com.sennagiapp.mgaide.data.model.MusicItem
 import com.sennagiapp.mgaide.data.playback.getPlaybackSpeed
 import com.sennagiapp.mgaide.service.PlaybackService
@@ -40,11 +38,6 @@ internal class MusicPlaybackController(
     private val scope: CoroutineScope,
     private val history: MusicPlaybackHistory,
     private val libraryIndex: MusicLibraryIndex,
-    private val coldSongs: StateFlow<Map<String, Long>>,
-    private val favoriteTracks: () -> List<MusicItem>,
-    private val applyCachedLocalRefs: (MusicItem) -> MusicItem,
-    private val onSongPlayed: (MusicItem) -> Unit,
-    private val isNetworkAvailable: () -> Boolean,
     reportError: (String) -> Unit,
 ) {
     /** 播放倍速（Melox playbackSpeed 口径，编辑面板「功能」）。默认 1.0。 */
@@ -62,24 +55,7 @@ internal class MusicPlaybackController(
         runCatching { mediaController?.setPlaybackSpeed(speed) }
     }
 
-    /**
-     * 哔哩哔哩观看记录同步（2026-11-09 用户口径：扫码登录后自动生效，不做开关）。
-     * 未登录 / 曲目无 BV 号时 [BiliHistoryReporter.onPlaybackProgress] 首行即返回，
-     * 常规播放路径上只剩一次判空的开销。
-     */
-    private val biliHistoryReporter: com.sennagiapp.mgaide.data.bili.BiliHistoryReporter by lazy {
-        com.sennagiapp.mgaide.data.bili.BiliHistoryReporter(app)
-    }
 
-    /**
-     * 网易云「听歌记录 / 听歌排行」上报（2026-11-15 用户口径：不要走开放平台审核，
-     * 直接让播过的歌登记进账号的听歌记录）。
-     *
-     * 未登录 / 未开启 / 搜不到网易云版本时首行即返回，常规播放路径上只剩一次判空开销。
-     */
-    private val neteaseReporter: com.sennagiapp.mgaide.data.netease.NetEaseReporter by lazy {
-        com.sennagiapp.mgaide.data.netease.NetEaseReporter(app)
-    }
 
     // Player State
     private val _currentSong = MutableStateFlow<MusicItem?>(null)
@@ -107,14 +83,7 @@ internal class MusicPlaybackController(
 
     private val _currentPlaylist = MutableStateFlow<List<MusicItem>>(emptyList())
 
-    val currentPlaylist: StateFlow<List<MusicItem>> =
-        combine(_currentPlaylist, coldSongs) { playlist, cold ->
-            val now = System.currentTimeMillis()
-            playlist.filter { item ->
-                val key = item.stableKey()
-                key !in cold || cold[key] ?: 0L <= now
-            }
-        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    val currentPlaylist: StateFlow<List<MusicItem>> = _currentPlaylist.asStateFlow()
 
     private val _isPlaying = MutableStateFlow(false)
 
@@ -175,7 +144,7 @@ internal class MusicPlaybackController(
     val playModeState: StateFlow<Int> = _playModeState.asStateFlow()
 
     private val sessionPreferences = PlaybackSessionPreferences(app)
-    private val timeline = PlaybackTimeline(app, coldSongs)
+    private val timeline = PlaybackTimeline()
     private val lyrics = PlaybackLyrics(app, scope, currentSong, progress) { mediaController }
     val lyricsLines get() = lyrics.lyricsLines
     val lyricsOwnerKey get() = lyrics.lyricsOwnerKey
@@ -254,9 +223,8 @@ internal class MusicPlaybackController(
     fun refreshCurrentSongAfterLyricsInvalidation() {
         val song = _currentSong.value ?: return
         val key = song.stableKey()
-        if (key.isBlank() || SongCache.hasLyrics(app, key)) return
         scope.launch(Dispatchers.Main) {
-            val refreshed = applyCachedLocalRefs(libraryIndex.enrichMusicItemFromLibrary(song))
+            val refreshed = libraryIndex.enrichMusicItemFromLibrary(song)
             if (refreshed.lyrics != song.lyrics) {
                 android.util.Log.i(
                     "MgaideTune",
@@ -433,34 +401,6 @@ internal class MusicPlaybackController(
                     )
                     return
                 }
-                // 未登录每日播放限制（2026-12-16）：播完自动下一首 / 外部控制切到第 4 首不同的歌
-                // 时在这里兜底——停下来并回到上一首位置，再置全局提示。用户主动点播已被
-                // playMusic / playNext / playPrevious 提前拦截，走到这里的是「播放器自己换曲」。
-                if (!isRealRepeat && mediaItem != null) {
-                    val transKey = mediaItem.mediaId.substringBefore("#")
-                    if (transKey.isNotEmpty() && !allowPlayback(transKey)) {
-                        userSkipAtMs = System.currentTimeMillis()
-                        mediaController?.pause()
-                        val cur = _currentSong.value
-                        if (cur != null) {
-                            mediaController?.let { c ->
-                                val back = c.mediaItemCount
-                                if (back > 0) {
-                                    val curKey = cur.stableKey()
-                                    val curIdx = (0 until back).indexOfFirst { i ->
-                                        val mid = c.getMediaItemAt(i).mediaId.substringBefore("#")
-                                        mid == curKey
-                                    }
-                                    if (curIdx >= 0 && curIdx != c.currentMediaItemIndex) {
-                                        c.seekTo(curIdx, _progress.value)
-                                    }
-                                }
-                            }
-                        }
-                        _isPlaying.value = false
-                        return
-                    }
-                }
                 if (isRealRepeat) {
                     // 回绕之后播放器从头开始推歌词（"词：" "曲：" 两句常连推），它们的
                     // carPush 也会以 REPEAT 回调、位置同样落在开头 2.5s 内——位置校验区分
@@ -621,9 +561,9 @@ internal class MusicPlaybackController(
                     "player error: ${error.errorCodeName} / ${error.message} " +
                         "(item=${mediaController?.currentMediaItem?.mediaId})"
                 )
-                com.sennagiapp.mgaide.data.local.CrashLogHelper.trace(
-                    "player", "error",
-                    "${error.errorCodeName} | ${error.message} | item=${mediaController?.currentMediaItem?.mediaId}"
+                android.util.Log.d(
+                    "MgaideTune",
+                    "player error detail: ${error.errorCodeName} | ${error.message} | item=${mediaController?.currentMediaItem?.mediaId}"
                 )
             }
         })
@@ -764,11 +704,7 @@ internal class MusicPlaybackController(
             syncSongJob?.cancel()
             syncSongJob = scope.launch(Dispatchers.Default) {
                 val match = findPlaybackTrack(mediaId, title, artist, _currentPlaylist.value) {
-                    sequence {
-                        yieldAll(libraryIndex.catalogTracks())
-                        yieldAll(favoriteTracks())
-                        for ((_, tracks) in FMData.allFM) yieldAll(tracks)
-                    }
+                    libraryIndex.catalogTracks()
                 }
 
                 withContext(Dispatchers.Main) {
@@ -790,7 +726,7 @@ internal class MusicPlaybackController(
                     }
                     if (match != null) {
                         val enriched = libraryIndex.enrichMusicItemFromLibrary(match)
-                        val next = applyCachedLocalRefs(enriched)
+                        val next = enriched
                         val current = _currentSong.value
                         // 同一首歌不重写：播放列表重建、元数据替换、缓存路径回填都会让
                         // 同一首歌反复以"新对象"（甚至不同列表里的另一份副本，stableKey
@@ -894,24 +830,6 @@ internal class MusicPlaybackController(
                     _progress.value = position
                     // 实时保存播放进度，避免异常退出后进度丢失
                     sessionPreferences.saveLastProgress(position)
-                    // 哔哩哔哩观看记录同步：只把「此刻在播什么、播到哪」递过去，
-                    // 节流 / 未登录 / 无 BV 号 / 会话失效都在 reporter 内部处理，
-                    // 且整条链路在 IO 线程，不会拖慢这个 250ms 进度循环。
-                    biliHistoryReporter.onPlaybackProgress(
-                        song = _currentSong.value,
-                        positionMs = position,
-                        durationMs = controller.duration,
-                        isPlaying = controller.isPlaying,
-                    )
-                    // 网易云听歌记录 / 听歌排行上报：同样只递「此刻在播什么、播到哪」，
-                    // songId 直接从曲目自带的 wyyLink 解析（短链才联网跳一次），
-                    // 记账 / 去重都在 reporter 内部，网络请求走 IO 线程。
-                    neteaseReporter.onPlaybackProgress(
-                        song = _currentSong.value,
-                        positionMs = position,
-                        durationMs = controller.duration,
-                        isPlaying = controller.isPlaying,
-                    )
                 }
 
                 // 单曲循环回绕兜底（2026-11-06）：REPEAT_MODE_ONE 的自然回绕本应走
@@ -994,39 +912,14 @@ internal class MusicPlaybackController(
         syncCurrentSongFromMediaItem(liveItem, recordPlaybackTransition = false)
     }
 
-    /**
-     * 未登录每日播放限制（2026-12-16 用户「未登录用户只允许一天播放三首歌，请你全局做好限制逻辑」）：
-     * 所有「起播一首歌」的路径统一在这里过闸——点播 / 恢复播放 / 切歌 / 播完自动下一首 /
-     * 队列恢复 / 外部控制（通知栏/耳机）。
-     *
-     * - 已登录、或今天已经计过这首 → 放行；
-     * - 未登录且今日不同歌曲已满 3 首 → 拦截（返回 false），由 [PlaybackLimit] 置起全局提示。
-     */
-    private fun allowPlayback(songKey: String): Boolean {
-        val ok = com.sennagiapp.mgaide.data.playback.PlaybackLimit.tryConsume(app, songKey)
-        if (!ok) {
-            android.util.Log.i(
-                "MgaideTune",
-                "未登录每日播放上限拦截（${com.sennagiapp.mgaide.data.playback.PlaybackLimit.MAX_SONGS_PER_DAY} 首/天）: $songKey"
-            )
-        }
-        return ok
-    }
-
     fun playMusic(item: MusicItem, playlist: List<MusicItem>) {
         // 演示模式：点别的歌会把定格画面顶掉，演示期间一律忽略（关掉演示模式后恢复）
         if (demoControlHeld) return
-        // 未登录每日播放限制：超额直接拦下（不写任何状态/记录）
-        if (!allowPlayback(item.stableKey())) return
-        // 无网点播：已缓存的歌曲直接读本地播放；未缓存的提示检查网络，
-        // 不发起注定失败的在线播放，也不写任何状态/记录
-        val playUrl = item.url
-        val canPlayOffline = (playUrl != null && !playUrl.startsWith("http")) ||
-            SongCache.hasAudio(app, item.stableKey())
-        if (!isNetworkAvailable() && !canPlayOffline) {
+        // 本地播放器：url 为空（文件已被删/移走）直接拦下
+        if (item.url.isNullOrBlank()) {
             android.widget.Toast.makeText(
                 app,
-                "当前无网，该内容尚未缓存过",
+                "该文件已不存在",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
             return
@@ -1035,12 +928,10 @@ internal class MusicPlaybackController(
         restoredSongNeedsPlaybackRecord = false
         // 换歌同样是用户发起：给回绕兜底打戳（新歌起播位置 0 不得判成单曲循环回绕）
         userSkipAtMs = System.currentTimeMillis()
-        // 播放过的歌自动缓存：所有播放入口（曲库/直播/切片/素材/FM/收藏/历史/搜索）都经过这里
-        onSongPlayed(item)
         history.ensurePlaybackHistoryLoaded()
         // 点了别的列表的新歌 = 新队列上下文，「下一首播放」登记随之作废
         if (_currentPlaylist.value !== playlist) nextUpKeys.clear()
-        _currentSong.value = applyCachedLocalRefs(libraryIndex.enrichMusicItemFromLibrary(item))
+        _currentSong.value = libraryIndex.enrichMusicItemFromLibrary(item)
         _currentPlaylist.value = playlist
         val player = mediaController ?: return
         scope.launch(Dispatchers.Default) {
@@ -1207,7 +1098,7 @@ internal class MusicPlaybackController(
             ?: source.getOrNull(playbackDemoIndex)
         if (raw == null) return false
         val player = mediaController ?: return false
-        val song = applyCachedLocalRefs(libraryIndex.enrichMusicItemFromLibrary(raw))
+        val song = libraryIndex.enrichMusicItemFromLibrary(raw)
         playbackDemoSnapshot = PlaybackDemoSnapshot(
             song = _currentSong.value,
             playlist = _currentPlaylist.value,
@@ -1282,7 +1173,7 @@ internal class MusicPlaybackController(
             _progress.value = 0L
             return
         }
-        val restored = applyCachedLocalRefs(libraryIndex.enrichMusicItemFromLibrary(song))
+        val restored = libraryIndex.enrichMusicItemFromLibrary(song)
         _currentSong.value = restored
         _currentPlaylist.value = snapshot.playlist
         _progress.value = snapshot.positionMs
@@ -1342,7 +1233,6 @@ internal class MusicPlaybackController(
             // 点播放不能绕过额度）
             val resumeKey = _currentSong.value?.stableKey()
                 ?: player.currentMediaItem?.mediaId?.substringBefore("#").orEmpty()
-            if (resumeKey.isNotEmpty() && !allowPlayback(resumeKey)) return
             // 播完停在 ENDED 时 play() 不会重来（playWhenReady 本来就是 true），
             // 先回到本曲起点再播，免得「点了播放没反应」
             if (state == Player.STATE_ENDED) player.seekToDefaultPosition()
@@ -1545,7 +1435,6 @@ internal class MusicPlaybackController(
         userSkipAtMs = System.currentTimeMillis()
         mediaController?.let { player ->
             // 未登录每日播放限制：切下一首前先校验目标曲目
-            if (!allowPlayback(nextTargetKey(player, forward = true))) return
             if (player.hasNextMediaItem()) {
                 player.seekToNext()
             } else {
@@ -1565,7 +1454,6 @@ internal class MusicPlaybackController(
         userSkipAtMs = System.currentTimeMillis()
         mediaController?.let { player ->
             // 未登录每日播放限制：切上一首前先校验目标曲目
-            if (!allowPlayback(nextTargetKey(player, forward = false))) return
             if (player.hasPreviousMediaItem()) {
                 player.seekToPreviousMediaItem()
             } else {
@@ -1676,7 +1564,7 @@ internal class MusicPlaybackController(
         if (playingKey != null && playingKey != key) return
         val fresh = libraryIndex.findBestLibraryMatch(current) ?: return
         if (fresh.stableKey().trim() != key) return
-        val next = applyCachedLocalRefs(fresh)
+        val next = fresh
         if (next == current) return
         android.util.Log.i(
             "MgaideTune",
@@ -1708,7 +1596,7 @@ internal class MusicPlaybackController(
         restoreJob = scope.launch(AppDispatchers.BackgroundIo) {
             launch(Dispatchers.IO) restoreSong@{
                 try {
-                    val song = sessionPreferences.restoreLastSong()?.let(applyCachedLocalRefs) ?: return@restoreSong
+                    val song = sessionPreferences.restoreLastSong() ?: return@restoreSong
                     withContext(Dispatchers.Main.immediate) {
                         if (!closed && _currentSong.value == null) {
                             _currentSong.value = song
@@ -1735,7 +1623,7 @@ internal class MusicPlaybackController(
             currentSong.collect { song ->
                 if (song != null) {
                     val enriched = libraryIndex.enrichMusicItemFromLibrary(song)
-                    if (enriched != song) {
+                    if (enriched !== song && enriched != song) {
                         android.util.Log.i(
                             "MgaideTune",
                             "currentSong <- enrich: ${enriched.title}/${enriched.artist} key=${enriched.stableKey()} (was ${song.stableKey()})"
@@ -1904,14 +1792,7 @@ internal class MusicPlaybackController(
                     val keepPosition = if (currentPlaylistIdx >= 0) player.currentPosition else 0L
                     player.setMediaItems(cached.mediaItems, startIndex, keepPosition)
                     player.prepare()
-                    if (currentPlaylistIdx < 0) {
-                        // 冷藏的当前歌被移除后顺延到的下一首也要过未登录每日播放限制
-                        if (allowPlayback(_currentSong.value?.stableKey().orEmpty())) {
-                            player.play()
-                        } else {
-                            player.pause()
-                        }
-                    }
+                    if (currentPlaylistIdx < 0) player.play()
                     lastAppliedPlaylist = playlist
                 }
             }

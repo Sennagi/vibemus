@@ -45,7 +45,6 @@ import android.content.res.Configuration
 import android.os.Build
 import android.view.WindowManager
 import com.sennagiapp.mgaide.R
-import com.sennagiapp.mgaide.ui.home.libraryGridColumns
 import com.sennagiapp.mgaide.ui.player.PlayerSkin
 import com.sennagiapp.mgaide.ui.player.rememberPlayerSkin
 import com.sennagiapp.mgaide.ui.i18n.tr
@@ -519,3 +518,7 @@ private fun rememberDevicePreviewCornerRatio(): Float {
     if (shortSidePx <= 0f) return PlaybackStylePreviewCornerRatio
     return (cornerPx / shortSidePx).coerceIn(0.02f, 0.16f)
 }
+
+/** 网格列数：卡宽 160dp + 间距 12dp，n 列需 n*160+(n-1)*12 <= W，即 n=(W+12)/172，夹在 2~6。 */
+private fun libraryGridColumns(screenWidthDp: Int): Int =
+    (((screenWidthDp + 12) / 172f).toInt()).coerceIn(2, 6)

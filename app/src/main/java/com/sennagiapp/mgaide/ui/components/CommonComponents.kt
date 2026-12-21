@@ -113,8 +113,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import com.sennagiapp.mgaide.ui.tools.isClosedStore
-import com.sennagiapp.mgaide.ui.tools.xiamenDisplayName
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -125,9 +123,6 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.sennagiapp.mgaide.data.model.BlankFieldsError
-import com.sennagiapp.mgaide.data.model.DishItem
-import com.sennagiapp.mgaide.viewmodel.MgUserProfile
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -225,211 +220,6 @@ internal fun getMgCurrentActivity(): Activity? {
     return MgCurrentActivityHolder.get()
 }
 
-@Composable
-fun XiamenDishCard(
-    item: DishItem,
-    cardWidth: Dp = Dp.Unspecified,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit = {}
-) {
-    val isPlaceholderStore = item.kind == null && item.images.isEmpty()
-    // 关闭状态区分（2026-10-31 用户口径）：
-    // · [关闭]     → 维持「压灰」标准（标题灰 + 封面黑白），左上星星换成红色 ×
-    // · [原店已关] → **不压灰**：标题正常色、封面彩色，星星照旧
-    val isClosed = item.isClosedStore()
-    val isPlainClosed = isClosed && item.closedTag != com.sennagiapp.mgaide.ui.tools.XIAMEN_TAG_ORIGINAL_CLOSED
-    // 标题一律不带中括号标签（解析时已剥离，这里再兜一层旧缓存/旧书签）
-    val displayName = remember(item.name, item.closedTag) { item.xiamenDisplayName() }
-    // 关闭店铺的封面统一做黑白（灰度）处理
-    val grayscaleFilter = remember {
-        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-    }
-    val cover = item.imageUrl.takeIf { it.isNotBlank() } ?: item.images.firstOrNull { it.isNotBlank() }.orEmpty()
-    Card(
-        cornerRadius = 16.dp,
-        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
-        modifier = modifier
-            .then(if (cardWidth == Dp.Unspecified) Modifier else Modifier.width(cardWidth))
-            .wrapContentHeight()
-            // 仅「占位店铺」（数据缺失、无图无 kind）保持不可点；已关闭的店一律可点进去
-            .clickable(enabled = !isPlaceholderStore || isClosed) { onClick() }
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(start = 9.dp, top = 9.dp, bottom = 4.dp, end = 4.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                val rating = (item.starRating ?: 0).coerceIn(0, 5)
-                val starColor = when {
-                    rating >= 5 -> Color(0xFFFFD700)
-                    rating == 4 -> Color(0xFFFFE082)
-                    rating == 3 -> Color(0xFFFFF59D)
-                    else -> MaterialTheme.colorScheme.outlineVariant
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isPlainClosed) {
-                        // [关闭]：左上星星换成红色 ×（2026-10-31 用户口径）
-                        Text(
-                            text = "×",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFE53935),
-                            modifier = Modifier.padding(end = 2.dp)
-                        )
-                    } else {
-                        repeat(rating) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = starColor,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                    }
-                }
-
-                val textMeasurer = rememberTextMeasurer()
-                val fontScale = LocalConfiguration.current.fontScale
-                val textStyle = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    lineHeight = 16.sp
-                )
-
-                var availableWidthPx by remember { mutableStateOf(0) }
-                val formattedName = remember(displayName, availableWidthPx, fontScale) {
-                    if (availableWidthPx <= 0) return@remember displayName
-                    val availableWidth = availableWidthPx.coerceAtLeast(1)
-                    val measureResult = textMeasurer.measure(
-                        text = displayName,
-                        style = textStyle,
-                        constraints = androidx.compose.ui.unit.Constraints(maxWidth = availableWidth)
-                    )
-
-                    if (measureResult.lineCount <= 1) return@remember displayName
-
-                    val fullText = displayName
-                    var bestSplitText = fullText
-                    var minScore = Float.MAX_VALUE
-                    var hasPreferred = false
-
-                    fun cleanBottom(raw: String): String {
-                        var s = raw
-                        while (s.isNotEmpty() && (s.first().isWhitespace() || !s.first().isLetterOrDigit())) {
-                            s = s.drop(1)
-                        }
-                        return s
-                    }
-
-                    fun pickCandidate(
-                        top: String,
-                        bottomRaw: String,
-                        score: Float,
-                        requirePreferred: Boolean
-                    ) {
-                        val bottom = cleanBottom(bottomRaw)
-                        if (bottom.isEmpty()) return
-                        if (requirePreferred && hasPreferred.not()) {
-                            hasPreferred = true
-                            minScore = score
-                            bestSplitText = "$top\n$bottom"
-                            return
-                        }
-                        if (requirePreferred != hasPreferred) return
-                        if (score < minScore) {
-                            minScore = score
-                            bestSplitText = "$top\n$bottom"
-                        }
-                    }
-
-                    for (i in 1 until fullText.length) {
-                        val top = fullText.substring(0, i)
-                        val bottomRaw = fullText.substring(i)
-                        val bottom = cleanBottom(bottomRaw)
-                        if (bottom.isEmpty()) continue
-
-                        val w1 = textMeasurer.measure(top, style = textStyle).size.width
-                        val w2 = textMeasurer.measure(bottom, style = textStyle).size.width
-
-                        if (w1 <= availableWidth && w2 <= availableWidth) {
-                            val score = (availableWidth - w2).toFloat()
-                            val preferred = (bottom.length - top.length) == 2
-                            if (preferred) pickCandidate(top = top, bottomRaw = bottomRaw, score = score, requirePreferred = true)
-                            else pickCandidate(top = top, bottomRaw = bottomRaw, score = score, requirePreferred = false)
-                        }
-                    }
-
-                    if (minScore == Float.MAX_VALUE) {
-                        for (i in 1 until fullText.length) {
-                            val bottomRaw = fullText.substring(i)
-                            val bottom = cleanBottom(bottomRaw)
-                            if (bottom.isEmpty()) continue
-                            val w2 = textMeasurer.measure(bottom, style = textStyle).size.width
-                            if (w2 <= availableWidth) {
-                                bestSplitText = "${fullText.substring(0, i)}\n$bottom"
-                                break
-                            }
-                        }
-                    }
-
-                    bestSplitText
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onSizeChanged { size -> availableWidthPx = size.width }
-                ) {
-                    Text(
-                        text = formattedName,
-                        // 压灰只对 [关闭]；[原店已关] 与正常店铺同色（2026-10-31 用户口径）
-                        color = if (isPlaceholderStore || isPlainClosed) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
-                        style = textStyle,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MiuixTheme.colorScheme.surfaceContainer)
-            ) {
-                if (isPlaceholderStore) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp)
-                    )
-                } else {
-                    AsyncImage(
-                        model = cover,
-                        contentDescription = displayName,
-                        contentScale = ContentScale.Crop,
-                        // 压灰（黑白封面）只对 [关闭]；[原店已关] 封面彩色（2026-10-31 用户口径）
-                        colorFilter = if (isPlainClosed) grayscaleFilter else null,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun FlatTabs(
@@ -576,8 +366,7 @@ fun MgLoginForm(
     // 插值 —— 于是"选中亮灰、一秒后动画到无色"，正是用户看到的现象。
     // 正确做法：**显式**给强调色，别指望 Unspecified 当默认。
     val accentBorder = MiuixTheme.colorScheme.primary
-    // 空字段提交 → 只亮红框、不出文字；其余错误（网络/凭据错误）仍照旧走下面的文字提示。
-    val showTextError = !errorText.isNullOrBlank() && errorText != BlankFieldsError
+    val showTextError = !errorText.isNullOrBlank()
 
     Column(
         modifier = modifier.fillMaxWidth(),

@@ -247,8 +247,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
-import com.sennagiapp.mgaide.data.bili.BiliAuth
-import com.sennagiapp.mgaide.data.netease.NeteaseAuth
 import com.sennagiapp.mgaide.data.model.MusicItem
 import com.sennagiapp.mgaide.viewmodel.MusicViewModel
 import kotlinx.coroutines.Dispatchers
@@ -797,14 +795,8 @@ fun PlayerOverlayScreen(
     sheetContentLayer: GraphicsLayer? = null,
 ) {
     val currentSong by viewModel.displaySong.collectAsState()
-    // 2026-12-12 用户「切片的歌曲改成不许用户评论」：
-    // 曲目属于直播切片时，评论页只读（隐藏悬浮输入条、点评论行不再弹回复框）。
-    // 判定直接查 sliceList —— 切片/直播/曲库三份列表都是同一套 visibility 过滤后的
-    // MusicItem（MusicLibraryCatalog 里同构生成），同一对象引用即可命中。
-    val sliceList by viewModel.sliceList.collectAsState()
-    val songIsSlice = remember(currentSong, sliceList) {
-        currentSong?.let { song -> sliceList.any { it.sameSongAs(song) } } == true
-    }
+    // 本地播放器无直播切片，评论页始终可输入。
+    val songIsSlice = false
     val audioState = rememberAudioSettingsState()
     val seekBarMode = audioState.value.seekBarMode
 
@@ -814,11 +806,6 @@ fun PlayerOverlayScreen(
     val duration by viewModel.duration.collectAsState()
     val playMode by viewModel.playModeState.collectAsState()
     val currentPlaylist by viewModel.currentPlaylist.collectAsState()
-    
-    val downloadState by viewModel.downloadState.collectAsState()
-    val downloadProgress by viewModel.downloadProgress.collectAsState()
-    val shareState by viewModel.shareState.collectAsState()
-    val shareProgress by viewModel.shareProgress.collectAsState()
 
     val context = LocalContext.current
     val view = LocalView.current
@@ -1177,7 +1164,6 @@ fun PlayerOverlayScreen(
     // 竖屏 / 手机横屏两个 pager 共用同一份状态（横竖切换/旋转不重新拉取）。
     // 发表评论弹窗的状态挂在播放页这一层：评论页本身在 pager 里，
     // 弹窗若随它组合就会跟着页面走（点了输入框再翻页，弹窗跑到别的页上）。
-    val commentsCompose = remember { PlayerCommentsComposeState() }
 
     // 评论两个弹窗（发表评论 / 查看回复）与评论页本体对手势的屏蔽统一见下方
     // pager 声明后的 DisposableEffect（要在那里才拿得到三个 pager 状态）。
@@ -1283,79 +1269,7 @@ fun PlayerOverlayScreen(
     // 平板横屏不走 editPreviewPagerState（控件与歌词同屏可见，编辑面板不需要翻页）。
     val tabletLyricsPagerState = rememberPagerState(initialPage = 1, pageCount = { 2 })
 
-    val commentsScope = rememberCoroutineScope()
-    val biliCommentsState = remember { BiliCommentsState(commentsScope) }
-    val neteaseCommentsState = remember { NeteaseCommentsState(commentsScope) }
-    // ── 停留评论页时切歌不要刷新评论（2026-12-09）──
-    //
-    // 用户口径：「在评论页停留但歌曲被切换时，这一页不要变，等到用户离开了这一页
-    // 重新进入评论页才刷新成新评论区」。
-    //
-    // 做法：把「当前该显示的歌曲」记成一个**挂起值**（[pendingCommentsSongKey]）。
-    //  · 换歌时：若正停在评论页 → 只记下新 key，不 restart（页面保持原样）；
-    //            否则（不在评论页）→ 立即 restart，沿用原有的静默预加载行为。
-    //  · 离开评论页（settledPage 不再是 0）且挂起值与当前已加载的不一致 → 此刻才 restart。
-    //
-    // 三个 pager 的评论页都在下标 0（竖屏/手机横屏是 3 页、平板横屏是 2 页），
-    // 所以判据统一写成 settledPage == 0。只在真正静下来时判 —— 快速甩过评论页
-    // 不应该触发一次多余的网络请求。
-    val commentsSongKey = currentSong?.identityKey()
-    // 已加载评论对应的歌曲 key；null = 还没加载过
-    var loadedCommentsKey by remember { mutableStateOf<String?>(null) }
-    // 停留评论页期间换歌 → 挂起的新 key（null = 没有挂起的）
-    var pendingCommentsKey by remember { mutableStateOf<String?>(null) }
 
-    fun restartComments(song: com.sennagiapp.mgaide.data.model.MusicItem?, key: String?) {
-        biliCommentsState.restart(
-            song?.bvId?.takeIf { it.isNotBlank() } ?: song?.bvLink?.takeIf { it.isNotBlank() },
-            BiliAuth.session(context)?.sessData,
-        )
-        neteaseCommentsState.restart(song?.wyyLink?.takeIf { it.isNotBlank() }, NeteaseAuth.session(context))
-        loadedCommentsKey = key
-        pendingCommentsKey = null
-    }
-
-    // 当前是否停在评论页（三个 pager 的评论页都是下标 0）。
-    //
-    // ⚠️ 必须用 derivedStateOf 收口：`settledPage` 在滑动过程中会连续变化，直接在本层
-    // 读它会让整个播放页跟着每一帧重组（本文件顶部那条「顶层不收集 progress」是同一个教训）。
-    // 这里只关心「是不是 0」这个布尔翻转。
-    val onCommentsPage by remember {
-        androidx.compose.runtime.derivedStateOf {
-            portraitPagerState.settledPage == 0 ||
-                landscapePagerState.settledPage == 0 ||
-                tabletLyricsPagerState.settledPage == 0
-        }
-    }
-
-    LaunchedEffect(commentsSongKey) {
-        if (loadedCommentsKey == null) {
-            // 首次：正常加载（不管在不在评论页）
-            restartComments(currentSong, commentsSongKey)
-            return@LaunchedEffect
-        }
-        if (commentsSongKey == loadedCommentsKey) {
-            // 切回原来那首（比如上一首）：挂起值作废，页面本来就没动过
-            pendingCommentsKey = null
-            return@LaunchedEffect
-        }
-        if (onCommentsPage) {
-            // 停在评论页 → 只记账，不动页面
-            pendingCommentsKey = commentsSongKey
-        } else {
-            restartComments(currentSong, commentsSongKey)
-        }
-    }
-
-    // 离开评论页时，把挂起的新评论区补上
-    LaunchedEffect(onCommentsPage) {
-        if (!onCommentsPage) {
-            val pending = pendingCommentsKey ?: return@LaunchedEffect
-            if (pending != loadedCommentsKey) {
-                restartComments(currentSong, pending)
-            }
-        }
-    }
 
     // 评论弹窗的「下拉关闭播放界面」屏蔽（2026-12-04 用户第一轮反馈）：
     // 「打开查看xx条回复弹窗和发布评论弹窗的上方空白区域可以下拉触发关闭播放界面的手势」
@@ -1370,13 +1284,6 @@ fun PlayerOverlayScreen(
     // 「滑动列表不关闭」改由列表自己吞竖直拖拽实现
     //（见 PlayerCommentsScreen 的 blockSheetVerticalDrag）。
     // 弹窗仍要关：它盖在整页之上，弹窗外空白处的下滑没有别的归属。
-    DisposableEffect(
-        commentsCompose.sheetOpen, commentsCompose.subReplyItem, sheetState,
-    ) {
-        val open = commentsCompose.sheetOpen || commentsCompose.subReplyItem != null
-        sheetState?.editPanelOpen = open
-        onDispose { if (open) sheetState?.editPanelOpen = false }
-    }
 
     // 编辑面板可驱动的预览 pager：竖屏 = portraitPagerState；手机横屏 = landscapePagerState；
     // 平板横屏是左右分栏（控件与歌词同屏可见），没有可翻的页 → null
@@ -1900,20 +1807,7 @@ fun PlayerOverlayScreen(
                                     .mouseWheelScroll(tabletLyricsPagerState)
                             ) { page ->
                                 if (page == 0) {
-                                    PlayerCommentsView(
-                                        accentColor = playerAccent,
-                                        bili = biliCommentsState,
-                                        netease = neteaseCommentsState,
-                                        compose = commentsCompose,
-                                        viewModel = viewModel,
-                                        seekBarMode = seekBarMode,
-                                        // 控制区只有竖屏需要（2026-12-05 用户口径）。
-                                        showTopHeader = false,
-                                        modifier = Modifier.fillMaxSize(),
-                                        active = tabletLyricsPagerState.settledPage == 0,
-                                        dark = playerIsDark,
-                                        sliceOnly = songIsSlice,
-                                    )
+                                    LocalNoCommentsPlaceholder(active = tabletLyricsPagerState.settledPage == 0)
                                 } else {
                                     LyricsView(
                                         viewModel = viewModel,
@@ -1982,20 +1876,7 @@ fun PlayerOverlayScreen(
                                 // 就像向左滑动后右边出现歌词一样自然」——评论必须是 pager 的一页，
                                 // 靠横滑进出，而不是覆盖层。
                                 when (page) {
-                                    0 -> PlayerCommentsView(
-                                        accentColor = playerAccent,
-                                        bili = biliCommentsState,
-                                        netease = neteaseCommentsState,
-                                        compose = commentsCompose,
-                                        viewModel = viewModel,
-                                        seekBarMode = seekBarMode,
-                                        // 控制区只有竖屏需要（2026-12-05 用户口径）。
-                                        showTopHeader = false,
-                                        modifier = Modifier.fillMaxSize(),
-                                        active = landscapePagerState.settledPage == 0,
-                                        dark = playerIsDark,
-                                        sliceOnly = songIsSlice,
-                                    )
+                                    0 -> LocalNoCommentsPlaceholder(active = landscapePagerState.settledPage == 0)
                                     1 -> PlayerControlsView(
                                         viewModel = viewModel,
                                         onShowPlaylist = { queueSheetOpen.value = true },
@@ -2194,20 +2075,7 @@ fun PlayerOverlayScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         when (page) {
                             // 负一屏：封面左侧，手指往右滑到这里看当前歌曲的两平台评论
-                            0 -> PlayerCommentsView(
-                                accentColor = playerAccent,
-                                bili = biliCommentsState,
-                                netease = neteaseCommentsState,
-                                compose = commentsCompose,
-                                viewModel = viewModel,
-                                seekBarMode = seekBarMode,
-                                modifier = Modifier.fillMaxSize(),
-                                active = pagerState.settledPage == 0,
-                                dark = playerIsDark,
-                                // 停在评论页下拉时，封面从这张小图起飞（与歌词页同一套）
-                                artworkAnchor = PlayerSheetArtworkAnchor.COMMENTS_PAGE,
-                                sliceOnly = songIsSlice,
-                            )
+                            0 -> LocalNoCommentsPlaceholder(active = pagerState.settledPage == 0)
                             1 -> PlayerControlsView(
                                 viewModel = viewModel,
                                 onShowPlaylist = { queueSheetOpen.value = true },
@@ -2235,12 +2103,7 @@ fun PlayerOverlayScreen(
 
         // ── 评论发表弹窗（宿主层：必须渲染在任何 pager 之外）──
         // 评论页现在是 pager 的一页，弹窗若在页内组合就会跟着翻页跑掉。
-        PlayerCommentsComposeHost(
-            compose = commentsCompose,
-            bili = biliCommentsState,
-            netease = neteaseCommentsState,
-            accentColor = playerAccent,
-        )
+        
 
         // ── 编辑模式覆盖层 + 面板（非缩放层；预览卡是上面那个缩放 Box）──
         // 退场动画期间保持组合（exiting），飞出/淡出播完才卸载
@@ -2400,29 +2263,16 @@ private fun AnimatedAlbumCover(
     LaunchedEffect(songKey) { coverBitmap = songKey?.let { coverBitmapCache[it] } }
     var lastPublishedCover by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     LaunchedEffect(coverBitmap) { if (coverBitmap != null) lastPublishedCover = coverBitmap }
-    // 已缓存歌曲的封面本地文件被字段更新覆盖重写时，路径/链接都没变 —— 只订阅 song.cover
-    // 会一直命中 Coil 旧图。这里带上缓存 revision 与文件 mtime 版本，内容真变了才重新解码。
-    val coverRevision by com.sennagiapp.mgaide.MGAideApplication.instance
-        .sharedMusicViewModel.songCacheUpdated.collectAsState()
-    val localCoverModel = remember(songKey, song?.cover, coverRevision) {
-        val stable = song?.stableKey().orEmpty()
-        val url = song?.cover?.trim().orEmpty()
-        val perItem = if (stable.isNotBlank()) {
-            com.sennagiapp.mgaide.data.local.SongCache.coverUri(context, stable)?.toString()
-        } else null
-        (perItem ?: com.sennagiapp.mgaide.data.local.FieldCache.cachedOrNull(
-            context, com.sennagiapp.mgaide.data.local.FieldCache.KIND_COVER, url
-        )?.let { android.net.Uri.fromFile(it).toString() })
-            ?.let { versionedFileUri(it) }
-    }
+    // 本地播放器：cover 就是 MediaStore 专辑图 content URI，直接交给 Coil
+    val localCoverModel = remember(songKey, song?.cover) { song?.cover?.trim().orEmpty().ifEmpty { null } }
     LaunchedEffect(songKey, song?.cover, localCoverModel) {
-        val url = song?.cover
+        val url = localCoverModel
         if (url.isNullOrBlank()) {
             coverBitmap = null
             return@LaunchedEffect
         }
         val request = ImageRequest.Builder(context)
-            .data(localCoverModel ?: url)
+            .data(url)
             .crossfade(false)
             .size(imageSize)
             // 翻转要读像素做模糊、取主色也要 getPixel，硬件位图不行
@@ -2758,19 +2608,10 @@ private fun PlayerControlsView(
     }
     val duration by viewModel.duration.collectAsState()
     val playMode by viewModel.playModeState.collectAsState()
-    val downloadState by viewModel.downloadState.collectAsState()
-    // 下载转圈只跟随**当前歌曲**的下载任务（2026-10-24 用户口径）：切歌后上一首的下载
-    // 在后台继续，但环不再显示 —— currentDownloadItem 是下载发起时的歌曲，与当前歌做身份比对
-    val currentDownloadItem by viewModel.currentDownloadItem.collectAsState()
-    val isDownloadingCurrentSong = downloadState == ShareButtonState.Downloading &&
-        currentDownloadItem != null && currentSong != null &&
-        currentDownloadItem?.identityKey() == currentSong?.identityKey()
-    // 下载/分享进度只在按钮转圈里用：同样快照 State + 收集协程，避免下载中整个播放界面反复重组
+    // 本地播放器：无下载任务，转圈恒不显示。
+    val isDownloadingCurrentSong = false
     val downloadProgressState = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        viewModel.downloadProgress.collect { downloadProgressState.floatValue = it }
-    }
-    val shareProgress by viewModel.shareProgress.collectAsState()
+    val shareProgressState = remember { mutableFloatStateOf(0f) }
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -3299,10 +3140,7 @@ private fun PlayerControlsView(
             val isFav = remember(currentSong, favoriteKeys, fmFavoriteIndices) {
                 viewModel.isFavorite(currentSong ?: MusicItem())
             }
-            val isColdStored = currentSong?.let { viewModel.isColdStored(it) } ?: false
-            // 冷藏入口不再在收藏按钮上（旧的长按收藏已移除，2026-10-24 用户口径）：
-            // 统一收敛到歌曲详情弹窗（MusicActionSheet）收藏行下方的「冷藏」行，
-            // 冷藏弹窗本身由 NavGraph 层的 ColdStorageDialog 全局统一渲染。
+            val isColdStored = false
 
             Box(
                 modifier = Modifier
@@ -3455,68 +3293,6 @@ private fun PlayerControlsView(
                     tint = accentColor,
                     painter = painterResource(modeIconRes),
                 )
-                }
-                PlayerBottomAction.DOWNLOAD -> {
-                // Download（2026-10-24 用户口径：市场详情页同款交互）——
-                // 点击下载图标：与播放/暂停切换同一套缩放过渡（playerControlIconTransition）
-                // 切到下载转圈（环形进度）；下载成功后同一套过渡切回下载图标
-                AnimatedContent(
-                    // 只在「当前歌曲」有下载在跑时才切转圈：切歌后上一首的下载继续但环隐藏
-                    targetState = isDownloadingCurrentSong,
-                    transitionSpec = { playerControlIconTransition() },
-                    label = "playerDownloadStateIcon"
-                ) { downloading ->
-                    if (downloading) {
-                        Box(
-                            modifier = Modifier.size(bottomIconButtonSize),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            // 进度平滑：下载回调是分块跳变的，环上做 200ms 补间（与市场变形按钮同口径）
-                            val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
-                                targetValue = downloadProgressState.floatValue.coerceIn(0f, 1f),
-                                animationSpec = androidx.compose.animation.core.tween(200),
-                                label = "playerDownloadRing"
-                            )
-                            CircularProgressIndicator(
-                                progress = { animatedProgress },
-                                modifier = Modifier.size(28.dp),
-                                color = accentColor,
-                                strokeWidth = 2.5.dp,
-                                trackColor = accentColor.copy(alpha = 0.25f),
-                                // M3 1.4 默认轨道缺口归零，保持圆环连贯（与市场下载圈同款观感）
-                                gapSize = 0.dp,
-                            )
-                            // 中心小方块（应用商店下载标记）：点击取消下载——
-                            // 上版漏了这个，取消只能去下载管理页
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(accentColor)
-                                    .clickable {
-                                        currentSong?.let { viewModel.cancelMusicDownload(it) }
-                                    }
-                            )
-                        }
-                    } else {
-                        PlayerBottomIconButton(
-                            onClick = {
-                                runCatching {
-                                    currentSong?.let {
-                                        viewModel.downloadMusicWithProgress(context, it) {
-                                            Toast.makeText(context, tr("下载完成", ja = "ダウンロード完了", en = "Download complete", hk = "下載完成"), Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }.onFailure { it.printStackTrace() }
-                            },
-                            contentDescription = "Download",
-                            size = bottomIconButtonSize,
-                            iconSize = bottomIconSize,
-                            tint = accentColor,
-                            painter = painterResource(AppIcons.ResId_Download),
-                        )
-                    }
-                }
                 }
                 PlayerBottomAction.DETAIL -> {
                 // Open Music Action Sheet (long press detail sheet)
@@ -5808,12 +5584,6 @@ private fun PlayerBottomActionChipIcon(
             tint = tint,
             modifier = Modifier.size(iconSize),
         )
-        PlayerBottomAction.DOWNLOAD -> Icon(
-            painterResource(AppIcons.ResId_Download),
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(iconSize),
-        )
         PlayerBottomAction.DETAIL -> Icon(
             MgaideIcons.MoreCircle,
             contentDescription = null,
@@ -5975,3 +5745,13 @@ internal fun Modifier.fadeMarqueeEdges(
  * 被拉进屏幕 25dp 左右，露出一条边，而主卡片仍在正中。
  */
 private val EDIT_PREVIEW_SIDE_GAP = 20.dp
+
+/**
+ * 本地播放器没有在线评论区：pager 第 0 页保留为空白占位（页序与原版一致，
+ * 默认停在第 1 页控件页，用户向右滑到头只会看到一片底色，不会再发任何网络请求）。
+ */
+@Composable
+private fun LocalNoCommentsPlaceholder(active: Boolean) {
+    if (!active) return
+    Box(modifier = Modifier.fillMaxSize())
+}

@@ -5,63 +5,24 @@
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur,top.yukonga.miuix.kmp.shader,top.yukonga.miuix.kmp.squircle,top.yukonga.miuix.kmp.core,top.yukonga.miuix.kmp.ui,top.yukonga.miuix.kmp.preference,top.yukonga.miuix.kmp.icons" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 本地播放器不需要网络；INTERNET 仅保留给 Coil 加载极少数 http 封面兜底（本地封面走 content://） -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 小镇助手桌面快捷方式：旧版桌面（API < 26 语义）仍读取该权限 -->
-    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
-    <!-- 无网启动检测：ConnectivityManager 判断是否离线，离线时用回上次启动的内容快照 -->
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Android 16+ (API 36) 本地网络权限：targetSdk>=36 必须声明，否则系统静默拦截局域网 UDP 广播/私网连接（局域网同步发现不了设备） -->
-    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
-    <uses-permission android:name="android.permission.CAMERA" />
-    <!-- 雷达私聊语音消息：MediaRecorder 录音（运行时权限，RadarChatScreen 内请求） -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- 读取本地媒体库（Android 13+ 细分权限；低版本由 READ_EXTERNAL_STORAGE 兜底） -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 
     <!-- 悬浮歌词：在其他应用上方显示歌词窗口 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- 憨币转账发起前的身份确认（指纹，无指纹时回退锁屏凭据） -->
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <uses-feature android:name="android.hardware.fingerprint" android:required="false" />
-
-    <!-- 蓝牙权限 - 用于靠近交换 -->
+    <!-- 蓝牙：车机歌词（AVRCP 1.3 逐句同步）与「显示蓝牙设备名」开关 -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation" />
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-
-    <!-- WiFi Direct权限 - 用于靠近交换 -->
-    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <!-- 局域网同步：UDP 广播发现需要组播锁，部分机型 WiFi 驱动默认过滤广播包 -->
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
-    <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
-
-    <queries>
-        <package android:name="com.autonavi.minimap" />
-        <package android:name="com.baidu.BaiduMap" />
-        <!-- 资源市场：检测市场程序的安装/版本并拉起对应应用（Android 11+ 包可见性白名单） -->
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-    </queries>
 
     <application
         android:name=".MGAideApplication"
@@ -95,37 +56,9 @@
             android:theme="@style/Theme.MGAide.Launch">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-
-            <!-- 静态快捷方式：桌面不支持固定快捷方式 API 时，可长按图标把「小镇助手」拖到桌面 -->
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
-
         </activity>
-
-        <activity
-            android:name=".ui.tools.BiliLiveOpenProxyActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:finishOnTaskLaunch="true"
-            android:noHistory="true"
-            android:theme="@style/Theme.MGAide.Translucent" />
-
-        <!-- 年度总结（独立 Activity，「继续使用」用真正的 Activity 过渡动画回主页） -->
-        <activity
-            android:name=".ui.settings.AnnualReviewActivity"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.MGAide.Launch" />
-
-        <activity
-            android:name=".update.UpdateApkInstallProxyActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:theme="@style/Theme.MGAide.Translucent" />
 
         <service
             android:name=".service.PlaybackService"
@@ -137,41 +70,11 @@
         </service>
 
         <service
-            android:name=".service.BiliLiveMonitorService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
-            android:name=".service.DeviceRingtoneService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
-
-        <service
             android:name=".service.FloatingLyricsService"
             android:exported="false"
             android:stopWithTask="false" />
 
-        <service
-            android:name=".mcp.McpService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <!-- WorkManager 前台服务 -->
-        <service
-            android:name="androidx.work.impl.foreground.SystemForegroundService"
-            android:foregroundServiceType="dataSync"
-            tools:node="merge" />
-
-        <receiver
-            android:name=".update.UpdateApkDownloadReceiver"
-            android:exported="true"
-            android:permission="android.permission.SEND_DOWNLOAD_COMPLETED_INTENTS">
-            <intent-filter>
-                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
-            </intent-filter>
-        </receiver>
-
-        <!-- 定时关闭广播接收器（加固 2026-12-16）：只接收本应用发出的广播，
+        <!-- 定时关闭广播接收器：只接收本应用发出的广播，
              避免任意第三方 App 伪造 action 触发「定时到点」暂停播放 + Toast -->
         <receiver
             android:name=".receiver.TimerShutdownReceiver"
@@ -207,13 +110,6 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/music_widget_info_pad" />
         </receiver>
-
-
-        <service
-            android:name=".service.RadarService"
-            android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
-
     </application>
 
 </manifest>

@@ -9,22 +9,10 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-// 2026-12-19：`mg.cloud.base.url` 缺失时必须让构建直接失败。
-// 它经 buildConfigField 编进 APK，是云同步「网盘 JSON 拉不到 + 无缓存」时的兜底地址；
-// 缺了它 CLOUD_SYNC_BASE_URL 就是空串，CloudEndpoint.currentBaseUrl() 返回空，
-// cloudApiCandidates() 返回空列表，cloudPull 在发请求之前就静默 return null ——
-// 既没有请求也没有任何日志，表现为「登录正常、网络正常、收藏和听歌记录永远拉不下来」。
-// release 包 90000 正是这样编出来的（local.properties 被清掉了这个键）。
-val cloudBaseUrl = localProps.getProperty("mg.cloud.base.url")?.trim().orEmpty()
-require(cloudBaseUrl.startsWith("http://") || cloudBaseUrl.startsWith("https://")) {
-    "local.properties 缺少 mg.cloud.base.url（或不是 http(s) 地址）：云同步兜底地址不能为空，详见 app/build.gradle.kts"
-}
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.ksp)
 }
 
 android {
@@ -36,7 +24,7 @@ android {
     compileSdkVersion("android-37.2")
 
     defaultConfig {
-        applicationId = "com.sennagi.mgaide"
+        applicationId = "com.sennagi.vibemus"
         minSdk = 30
         targetSdk = 37
         // versionCode 单调递增（覆盖安装依赖它，不能回退）。
@@ -45,12 +33,6 @@ android {
         // 版本变更记录见根目录 CHANGELOG.md —— 此处不再堆版本流水。
         versionCode = 90000
         versionName = "9.0.000"
-        buildConfigField(
-            "String",
-            "CLOUD_SYNC_BASE_URL",
-            "\"$cloudBaseUrl\""
-        )
-
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
@@ -142,41 +124,19 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
 
-    // Networking
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.converter.gson)
-    implementation(libs.okhttp)
-    implementation(libs.jsoup)
 
     // Image Loading
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
-
-    // Location
-    implementation(libs.play.services.location)
+    // Coil 的网络层（content:// / file:// 封面不需要，但 Coil 3 默认 NetworkFetcher 需要它在 classpath）
+    implementation(libs.okhttp)
+    // JSON：MusicItem / 收藏 / 听歌历史的落盘格式（原经 Retrofit 传递依赖，现显式声明）
+    implementation(libs.gson)
 
     // Palette
     implementation(libs.androidx.palette.ktx)
 
-    // QR / Camera
-    implementation(libs.androidx.camera.camera2)
-    implementation(libs.androidx.camera.lifecycle)
-    implementation(libs.androidx.camera.view)
-    implementation(libs.mlkit.barcode.scanning)
-    implementation(libs.zxing.core)
-
     implementation(libs.reorderable)
-
-    // MCP HTTP Server
-    implementation(libs.nanohttpd)
-
-    // Room (SQLite ORM)
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
-
-    // WorkManager
-    implementation(libs.androidx.work.runtime.ktx)
 
     // MIUIX official components (version managed in gradle/libs.versions.toml)
     implementation(libs.miuix.ui)
