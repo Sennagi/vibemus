@@ -384,7 +384,10 @@ private fun MineTabWidgets(
                 addSlotBounds = insertSlotInfo?.second ?: first
             }
             MineAdaptiveWidgetGrid(
-                availableWidth = maxWidth,
+                // ⚠️ 口径与 MGAide 一致：传**不含**左右边距的可用宽（网格内部自己 padding 20dp，
+                // 再把边距加回去算列数）。之前误传整行宽 maxWidth，列宽/间距/inset 全按多 40dp 算，
+                // 整个网格向右偏移，右列卡片被裁出屏幕。
+                availableWidth = maxWidth - MineWidgetSidePadding * 2,
                 cells = cells,
                 persistKey = persistKey,
                 readOrder = { count -> com.sennagiapp.mgaide.data.mine.loadMineWidgetOrder(context, persistKey, count) },
