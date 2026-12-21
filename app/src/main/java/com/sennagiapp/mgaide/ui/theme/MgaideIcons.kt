@@ -18,6 +18,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Cut
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Download
+import top.yukonga.miuix.kmp.icon.symbol.DrawerListHandle
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Email
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
@@ -115,6 +116,8 @@ object MgaideIcons {
     val Cut: ImageVector by lazy { MiuixIcons.Symbol.Cut.toImageVector() }
     val Delete: ImageVector by lazy { MiuixIcons.Symbol.Delete.toImageVector() }
     val Download: ImageVector by lazy { MiuixIcons.Symbol.Download.toImageVector() }
+    /** 列表拖动手柄（miuix `DrawerListHandle`）：板块排序弹窗的拖动热区图标。 */
+    val DragHandle: ImageVector by lazy { MiuixIcons.Symbol.DrawerListHandle.toImageVector() }
     val Edit: ImageVector by lazy { MiuixIcons.Symbol.Edit.toImageVector() }
     val Email: ImageVector by lazy { MiuixIcons.Symbol.Email.toImageVector() }
     val Favorites: ImageVector by lazy { MiuixIcons.Symbol.Favorites.toImageVector() }

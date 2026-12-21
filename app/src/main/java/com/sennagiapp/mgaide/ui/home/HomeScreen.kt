@@ -193,6 +193,17 @@ fun HomeScreen(
     val albums = remember(library) { groupByAlbum(library) }
     val artists = remember(library) { groupByArtist(library) }
 
+    // ── 首页板块顺序 / 显隐（MGAide：持久化到 Settings prefs） ──
+    var sectionOrder by remember {
+        mutableStateOf(HomeSection.fromPrefs(prefs.getString(KEY_SECTION_ORDER, null)))
+    }
+    var sectionHidden by remember {
+        mutableStateOf(HomeSection.hiddenFromPrefs(prefs.getString(KEY_SECTION_HIDDEN, null)))
+    }
+    var sectionSheetOpen by rememberSaveable { mutableStateOf(false) }
+    // 歌词块状态：页面级持有（进程级缓存），只有重启 / 下拉刷新才换歌
+    val lyricPreview = rememberLyricPreview(library, homeRandomSeed.intValue)
+
     // ── 「我的」页分区状态 ──
     val mineTab = MineTabState.selected
     var minePlaylistDialogOpen by rememberSaveable { mutableStateOf(false) }
@@ -349,12 +360,32 @@ fun HomeScreen(
                 library = library,
                 loadedOnce = loadedOnce,
                 scanning = scanning,
+                sections = sectionOrder.filter { it !in sectionHidden },
+                lyricPreview = lyricPreview,
                 onPlay = { item, list -> viewModel.playMusic(item, list) },
+                onPlayAt = { song, positionMs -> playMusicAt(viewModel, song, library, positionMs) },
                 onLongClick = { item -> actionSheetTrigger.value = item },
                 onRefresh = { homeRandomSeed.intValue++ },
+                onCustomize = { sectionSheetOpen = true },
             )
         }
     }
+
+    // 首页板块排序 / 显隐弹窗（底部「自定义」按钮进来；✓ 才落盘）
+    HomeSectionOrderSheet(
+        show = sectionSheetOpen,
+        order = sectionOrder,
+        hidden = sectionHidden,
+        onDismiss = { sectionSheetOpen = false },
+        onCommit = { nextOrder, nextHidden ->
+            sectionOrder = nextOrder
+            sectionHidden = nextHidden
+            prefs.edit()
+                .putString(KEY_SECTION_ORDER, HomeSection.toPrefs(nextOrder))
+                .putString(KEY_SECTION_HIDDEN, HomeSection.hiddenToPrefs(nextHidden))
+                .apply()
+        },
+    )
 
     // 「我的」页：新建歌单弹窗（占位，后续接歌单数据层）
     if (minePlaylistDialogOpen) {
@@ -365,14 +396,21 @@ fun HomeScreen(
 /** 首页随机推荐的换一批种子。 */
 private val homeRandomSeed = mutableIntStateOf(0)
 
-/** 首页：近期上新（按添加时间取最新 12 首）+ 随机推荐。 */
+/**
+ * 首页：按 [sections] 顺序渲染板块（歌词显示 / 近期上新 / 随机推荐），末尾「自定义」按钮。
+ * 板块顺序 / 显隐由用户在排序弹窗里定制，持久化在 prefs（MGAide 同款）。
+ */
 private fun LazyListScope.homePageContent(
     library: List<MusicItem>,
     loadedOnce: Boolean,
     scanning: Boolean,
+    sections: List<HomeSection>,
+    lyricPreview: LyricPreviewState,
     onPlay: (MusicItem, List<MusicItem>) -> Unit,
+    onPlayAt: (MusicItem, Long) -> Unit,
     onLongClick: (MusicItem) -> Unit,
     onRefresh: () -> Unit,
+    onCustomize: () -> Unit,
 ) {
     if (!loadedOnce && scanning) {
         item { EmptyHint(tr("正在扫描本地音乐…", ja = "ローカル楽曲をスキャン中…", en = "Scanning local music…", hk = "正在掃描本地音樂…")) }
@@ -385,28 +423,70 @@ private fun LazyListScope.homePageContent(
         return
     }
 
-    item(key = "home_recently_title") {
-        AudioSectionTitle(tr("近期上新", ja = "最近追加", en = "Recently added", hk = "近期上新"))
-    }
-    item(key = "home_recently_carousel") {
-        RecentlyAddedCarousel(
-            songs = library.sortedByDescending { it.index ?: 0 }.take(12),
-            onMusicClick = { item -> onPlay(item, library) },
-            onLongClick = onLongClick,
-        )
-    }
-    item(key = "home_random_section") {
-        val seed = homeRandomSeed.intValue
-        val random = remember(seed, library) {
-            if (library.size <= 15) library.shuffled() else library.shuffled().take(15)
+    sections.forEach { section ->
+        when (section) {
+            HomeSection.LyricPreview -> item(key = "home_lyric_preview") {
+                // 读完发现没歌词 ⇒ 整块不渲染（MGAide：不拿歌名/歌手凑一个"歌词块"，也不留空白）
+                val noLyric = lyricPreview.loaded && lyricPreview.hasNoLyric
+                if (!noLyric) {
+                    AudioLyricPreview(state = lyricPreview, onPlayAt = onPlayAt)
+                }
+            }
+            HomeSection.RecentlyAdded -> {
+                item(key = "home_recently_title") {
+                    AudioSectionTitle(section.title())
+                }
+                item(key = "home_recently_carousel") {
+                    RecentlyAddedCarousel(
+                        songs = library.sortedByDescending { it.index ?: 0 }.take(12),
+                        onMusicClick = { item -> onPlay(item, library) },
+                        onLongClick = onLongClick,
+                    )
+                }
+            }
+            HomeSection.RandomRecommend -> item(key = "home_random_section") {
+                val seed = homeRandomSeed.intValue
+                val random = remember(seed, library) {
+                    if (library.size <= 15) library.shuffled() else library.shuffled().take(15)
+                }
+                RandomRecommendationSection(
+                    list = random,
+                    onMusicClick = { item -> onPlay(item, random) },
+                    onLongClick = onLongClick,
+                    onRefresh = onRefresh,
+                )
+            }
         }
-        RandomRecommendationSection(
-            list = random,
-            onMusicClick = { item -> onPlay(item, random) },
-            onLongClick = onLongClick,
-            onRefresh = onRefresh,
-        )
     }
+
+    // 最下面的「自定义」按钮：打开板块排序弹窗（不参与排序，永远在最后）
+    item(key = "home_section_customize") {
+        HomeSectionCustomizeButton(onClick = onCustomize)
+    }
+}
+
+/**
+ * 点歌词块的某一句 → 播那首歌并 seek 到该句（照抄 MGAide `playMusicAt`）。
+ *
+ * 为什么不是 `playMusic(...); seekTo(...)` 连着调：playMusic 内部是异步的 ——
+ * 它在 `Dispatchers.Default` 里取媒体项，再回主线程 `setMediaItems(items, startIndex, 0L)`，
+ * 那里显式把位置写成 0。紧跟着 seekTo 大概率被随后那次「归零」覆盖，听起来就是从 0 开始。
+ * 所以延后两次再 seek：64ms（两帧后，queue 已切过去）+ 200ms 兜底。
+ */
+private fun playMusicAt(
+    viewModel: MusicViewModel,
+    song: MusicItem,
+    playlist: List<MusicItem>,
+    positionMs: Long,
+) {
+    if (positionMs <= 0L) {
+        viewModel.playMusic(song, playlist)
+        return
+    }
+    viewModel.playMusic(song, playlist)
+    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    handler.postDelayed({ runCatching { viewModel.seekTo(positionMs) } }, 64L)
+    handler.postDelayed({ runCatching { viewModel.seekTo(positionMs) } }, 200L)
 }
 
 /** 曲库页：全部歌曲，列表 / 宫格切换，右上角排序。 */
@@ -510,3 +590,5 @@ private fun NewPlaylistPlaceholderDialog(onDismiss: () -> Unit) {
 
 private const val KEY_SORT_MODE = "library_sort_mode"
 private const val KEY_GRID_VIEW = "library_grid_view"
+private const val KEY_SECTION_ORDER = "audio_section_order"
+private const val KEY_SECTION_HIDDEN = "audio_section_hidden"
