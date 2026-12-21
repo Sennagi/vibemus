@@ -1,8 +1,10 @@
 package com.sennagiapp.mgaide.nav
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,8 +19,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -115,6 +120,23 @@ fun MgaideNavHost() {
             androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE,
     )
 
+    // ── 大屏左栏（MGAide NavGraph 174-203 同口径）────────────────────────────
+    // 大屏横屏：左栏作为持久外壳（NavDisplay 之上常驻），首页与设置页等子页面共用同一 railState。
+    // 「该有左栏」按 Mishka 口径：窗口宽 ≥ 600dp（竖屏平板也算）；但手机横屏不出左栏（短边 < 600dp）。
+    val isWideScreenLandscape = com.sennagiapp.mgaide.ui.home.rememberIsWideScreenLandscape()
+    val isPhoneLandscape = com.sennagiapp.mgaide.ui.home.rememberIsPhoneLandscape()
+    val isWideUi = com.sennagiapp.mgaide.ui.home.rememberIsWideUi()
+    val isRailWideScreen = com.sennagiapp.mgaide.ui.home.rememberIsRailWideScreen() && isWideUi && !isPhoneLandscape
+    val selectedBottomTabIndex by viewModel.selectedBottomTabIndexState.collectAsState()
+    // 横屏直接就是展开态（不要展开动画）；竖屏平板的左栏是抽屉形态，初值折叠。
+    val railState = androidx.compose.runtime.key(isRailWideScreen) {
+        top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState(initialExpanded = isWideScreenLandscape)
+    }
+    // VibeMus 没有全屏展示类路由（媒体查看器/视频），左栏在大屏上恒挂载；
+    // 二级页期间只把 selectedIndex 传 -1（与 Mishka 一致），点击条目先弹回主路由再切 tab。
+    val currentRoute = navController.backStack.lastOrNull()
+    val railMounted = isRailWideScreen
+
     // ── 封面飞行层图源：必须订阅 StateFlow（currentSong 会被反复写成新对象） ──
     val playerCoverUrl by remember(viewModel) {
         viewModel.currentSong.map { it?.cover }.distinctUntilChanged()
@@ -139,6 +161,28 @@ fun MgaideNavHost() {
 
     val rootOverlayState = remember { RootOverlayState() }
 
+    // 内容让位（MGAide NavGraph 724-732 同口径）：直接乘组件自己的 morph 连续值，不另开动画。
+    // 只在首页让位（二级页左栏整条推走、内容整屏）；大屏**竖屏**悬浮语义让位恒 0（小米相册的做法），
+    // 只有横屏并排形态需要让位。
+    val railFootprint = com.sennagiapp.mgaide.ui.home.RailFootprintWidth
+    val railInsetForContent =
+        if (railMounted && isWideScreenLandscape && currentRoute is Route.Home) {
+            railState.progress.let { p -> railFootprint * p }
+        } else {
+            0.dp
+        }
+    // 左栏跟随转场：子页面压栈时整条按自身宽度左移推出屏幕（MGAide railRouteExitProgress 同口径）
+    val railRouteExitProgress = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (currentRoute is Route.Home) 0f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(
+            durationMillis = 300,
+            easing = androidx.compose.animation.core.FastOutSlowInEasing,
+        ),
+        label = "railRouteExit",
+    )
+    val railWidthPx = with(LocalDensity.current) { railFootprint.toPx() }
+    val railShiftPx = { -railWidthPx * railRouteExitProgress.value }
+
     androidx.compose.runtime.CompositionLocalProvider(
         LocalNavController provides navController,
         LocalPlayerSheetTransition provides playerSheetState,
@@ -150,6 +194,10 @@ fun MgaideNavHost() {
         LocalMusicActionSheetTrigger provides musicActionSheetTrigger,
         LocalQueueSheetOpen provides queueSheetOpen,
         LocalRootOverlay provides rootOverlayState,
+        // 大屏左栏通道：页面内容据 LocalRailContentInset 让位；顶栏标题据 LocalRailTitleFollow 跟随左栏。
+        com.sennagiapp.mgaide.ui.home.LocalRailState provides railState.takeIf { railMounted },
+        com.sennagiapp.mgaide.ui.home.LocalRailContentInset provides railInsetForContent,
+        com.sennagiapp.mgaide.ui.home.LocalRailTitleFollow provides (railMounted && isWideScreenLandscape && currentRoute is Route.Home),
     ) {
         // 根 Scaffold：GlassDialog 走 OverlayDialog（Scaffold 托管的 popup 槽），
         // 内层页面 Scaffold 继承这一份 rootDialogStates，弹窗自动上浮到根级、盖过所有浮层。
@@ -282,6 +330,51 @@ fun MgaideNavHost() {
                         entry<Route.SettingsPermissions> { com.sennagiapp.mgaide.ui.settings.SettingsPermissionsScreen(onBack = { navController.pop() }) }
                         entry<Route.SettingsLanguage> { com.sennagiapp.mgaide.ui.settings.SettingsLanguageScreen(onBack = { navController.pop() }) }
                         entry<Route.OpenSourceLicenses> { com.sennagiapp.mgaide.ui.settings.OpenSourceLicensesScreen(onBack = { navController.pop() }) }
+                    }
+
+                    // ── 大屏左栏：全 App 唯一一份（MGAide NavGraph 1350-1437 同口径，Mishka 契约）──
+                    // 与 NavDisplay 同级、绘制在其之上；页面内容通过 LocalRailContentInset 让位。
+                    // 二级页不另建实例：selectedIndex 传 -1，点击条目先弹回主路由再切 tab。
+                    if (railMounted) {
+                        // 大屏竖屏悬浮侧栏的下层阴影（小米相册抽屉口径）：竖屏让位恒 0、侧栏悬浮盖上，
+                        // 给下层淡入压暗阴影，点阴影收起侧栏。横屏并排形态不压暗。
+                        if (railState.progress > 0.01f && !isWideScreenLandscape) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha = (0.35f * railState.progress).coerceIn(0f, 1f)
+                                    }
+                                    .background(Color.Black)
+                                    .pointerInput(Unit) {
+                                        detectTapGestures { railState.expanded = false }
+                                    },
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .graphicsLayer { translationX = railShiftPx() }
+                        ) {
+                            com.sennagiapp.mgaide.ui.home.SideNavigationRail(
+                                railState = railState,
+                                visibleTabs = listOf(0, 1, 2, 3),
+                                selectedTabIndex = selectedBottomTabIndex,
+                                onTabClick = { tabIndex ->
+                                    viewModel.setSelectedBottomTabIndex(tabIndex)
+                                    while (navController.backStack.size > 1) navController.pop()
+                                    // 竖屏是悬浮抽屉语义，与首页同口径：选中即收起，不挡页面内容
+                                    if (!isWideScreenLandscape) railState.expanded = false
+                                },
+                                // 二级页一律无选中（与 Mishka 一致）
+                                selectedIndexOverride = if (currentRoute is Route.Home) null else -1,
+                                onSettingsClick = {
+                                    if (!isWideScreenLandscape) railState.expanded = false
+                                    navController.pushUnique(Route.Settings)
+                                },
+                                backdrop = sheetBlurBackdrop,
+                            )
+                        }
                     }
                 }
 

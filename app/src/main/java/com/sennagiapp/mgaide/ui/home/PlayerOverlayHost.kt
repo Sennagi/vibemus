@@ -31,8 +31,10 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -129,6 +131,31 @@ fun Modifier.railStartInset(inset: () -> Dp): Modifier = layout { measurable, co
     layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
 }
 
+/**
+ * 内容让位：把内容按 [inset] 从左侧推入，**但自身仍是全宽**（MGAide `railLayoutInset` 同实现）。
+ *
+ * 照 Mishka 的 `sidebarStartInset()`：子项按 `constraints.offset(horizontal = -insetPx)` 测量
+ * （可用宽减掉 inset），再 `placeRelative(insetPx, 0)` 落位，返回宽度 = 子宽 + inset。
+ *
+ * 与 `Modifier.padding(start = ...)` 的区别：
+ * ① **只测量一次**。padding 会改变子节点的可用宽度 → 内容逐层重排（LazyColumn 的行宽、
+ *    折行、图片尺寸全部重算）；这里子节点拿到的宽度本来就含 inset 的削减，落位只是平移。
+ * ② 节点自身仍铺满，背景 / 采样背板不被切掉左边一条。
+ *
+ * [inset] 在**测量阶段**调用，内部只能读已存好的值，不能读 CompositionLocal。
+ */
+@Composable
+fun Modifier.railLayoutInset(inset: () -> Dp): Modifier = layout { measurable, constraints ->
+    val maxWidth = constraints.maxWidth
+    val insetPx = inset().roundToPx().let {
+        if (maxWidth == Constraints.Infinity) it.coerceAtLeast(0)
+        else it.coerceIn(0, maxWidth)
+    }
+    val placeable = measurable.measure(constraints.offset(horizontal = -insetPx))
+    layout(placeable.width + insetPx, placeable.height) {
+        placeable.placeRelative(insetPx, 0)
+    }
+}
 // ─────────────────────────────────────────────────────────────────────────────
 // 播放界面宿主
 // ─────────────────────────────────────────────────────────────────────────────

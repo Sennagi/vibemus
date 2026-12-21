@@ -87,6 +87,7 @@ import com.sennagiapp.mgaide.ui.components.MgBottomBarItem
 import com.sennagiapp.mgaide.ui.components.MgListPage
 import com.sennagiapp.mgaide.ui.components.MiniPlayer
 import com.sennagiapp.mgaide.ui.components.currentSecondaryPageBackdrop
+import androidx.compose.foundation.layout.width
 import com.sennagiapp.mgaide.ui.components.playback.LocalPlayerSheetTransition
 import com.sennagiapp.mgaide.ui.components.playback.playerSheetDragGesture
 import com.sennagiapp.mgaide.ui.i18n.tr
@@ -372,69 +373,117 @@ fun HomeScreen(
             }
         },
         floatingBottomContent = { backdrop, bottomBlurColors ->
-            // ── 底栏（与被采样的内容盒同级，不自采样） ──
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
-            ) {
+            // ── 底栏 + mini 播放器（MGAide HomeScreen 4627 同口径：三形态）──
+            //  · 手机竖屏：MgBottomBar 竖屏底栏 + 独立 mini
+            //  · 手机横屏：MgLandscapeBottomBar（底栏 + mini + 搜索合一）
+            //  · 大屏（平板/折叠屏展开）：竖屏底栏隐藏（tab 交给左栏），mini 限宽 480dp 居中保留
+            val isWideUiNow = com.sennagiapp.mgaide.ui.home.rememberIsWideUi()
+            val showPortraitBar = !isWideUiNow && !isPhoneLandscape
+
+            if (isPhoneLandscape) {
+                // ── 手机横屏：底栏 + mini + 搜索合一 ──
+                HomeBottomControls(
+                    phoneLandscape = true,
+                    showNavigation = !hideBottomUi,
+                    hasSong = currentSong != null,
+                    items = landscapeBottomItems(),
+                    selectedId = selectedTab,
+                    onSelect = { viewModel.setSelectedBottomTabIndex(it) },
+                    onSearch = { searchExpanded = true },
+                    backdrop = backdrop,
+                    miniBackdrop = backdrop,
+                    blurColors = bottomBlurColors,
+                    miniModifier = { Modifier },
+                    miniGestureModifier = { if (hasMusic) miniDragGesture else Modifier },
+                ) { modifier, _, colors ->
+                    MiniPlayer(
+                        song = currentSong,
+                        isPlaying = isPlaying,
+                        previousTrack = null,
+                        nextTrack = null,
+                        onPreviousClick = { viewModel.playPrevious() },
+                        onPlayPauseClick = { viewModel.togglePlayPause() },
+                        onNextClick = { viewModel.playNext() },
+                        onOpenQueue = { if (currentSong != null) queueSheetOpen.value = true },
+                        onExpand = { if (hasMusic) playerSheet?.open() },
+                        sheetState = playerSheet,
+                        sheetCardLayer = miniCardLayer,
+                        sheetContentLayer = miniContentLayer,
+                        miuixBackdrop = backdrop,
+                        blurColors = colors,
+                        horizontalPadding = 0.dp,
+                        modifier = modifier,
+                    )
+                }
+            } else {
+                // ── 大屏 / 手机竖屏：竖屏底栏（大屏隐藏）+ 独立 mini ──
+                if (showPortraitBar) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                    ) {
+                        AnimatedVisibility(
+                            visible = !hideBottomUi,
+                            enter = fadeIn(tween(220)),
+                            exit = fadeOut(tween(220)),
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        ) {
+                            MgBottomBar(
+                                items = portraitBottomItems(),
+                                selectedId = selectedTab,
+                                onItemClick = { viewModel.setSelectedBottomTabIndex(it) },
+                                miuixBackdrop = backdrop,
+                                blurColors = bottomBlurColors,
+                                onHeightChange = { bottomBarHeight = it },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+
+                // mini 播放器（底栏上方，常驻）。大屏限宽 480dp 居中（MGAide 4656-4659 同口径）。
                 AnimatedVisibility(
                     visible = !hideBottomUi,
                     enter = fadeIn(tween(220)),
                     exit = fadeOut(tween(220)),
                     modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
-                MgBottomBar(
-                    items = listOf(
-                        MgBottomBarItem(TAB_HOME, MgaideIcons.Home, tr("首页", ja = "ホーム", en = "Home", hk = "首頁")),
-                        MgBottomBarItem(TAB_LIBRARY, MgaideIcons.Music, tr("曲库", ja = "ライブラリ", en = "Library", hk = "曲庫")),
-                        MgBottomBarItem(TAB_BROWSE, MgaideIcons.GridView, tr("音乐库", ja = "ミュージック", en = "Browse", hk = "音樂庫")),
-                        MgBottomBarItem(TAB_MINE, MgaideIcons.Contacts, tr("我的", ja = "マイページ", en = "Me", hk = "我的")),
-                    ),
-                    selectedId = selectedTab,
-                    onItemClick = { viewModel.setSelectedBottomTabIndex(it) },
-                    miuixBackdrop = backdrop,
-                    blurColors = bottomBlurColors,
-                    onHeightChange = { bottomBarHeight = it },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    val railInset = com.sennagiapp.mgaide.ui.home.LocalRailContentInset.current
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = railInset)
+                            .then(
+                                if (isWideUiNow) {
+                                    val maxWidth = (screenWidthDp.dp - railInset - 24.dp).coerceAtLeast(320.dp)
+                                    Modifier.width(minOf(480.dp, maxWidth))
+                                } else {
+                                    Modifier.fillMaxWidth()
+                                }
+                            )
+                            .padding(bottom = if (isWideUiNow) 20.dp else miniBottom)
+                            .then(if (hasMusic) miniDragGesture else Modifier),
+                    ) {
+                        MiniPlayer(
+                            song = currentSong,
+                            isPlaying = isPlaying,
+                            previousTrack = previousOfCurrent,
+                            nextTrack = nextOfCurrent,
+                            onPreviousClick = { viewModel.playPrevious() },
+                            onPlayPauseClick = { viewModel.togglePlayPause() },
+                            onNextClick = { viewModel.playNext() },
+                            onOpenQueue = { if (currentSong != null) queueSheetOpen.value = true },
+                            onExpand = { if (hasMusic) playerSheet?.open() },
+                            sheetState = playerSheet,
+                            sheetCardLayer = miniCardLayer,
+                            sheetContentLayer = miniContentLayer,
+                            miuixBackdrop = backdrop,
+                            blurColors = bottomBlurColors,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
-            }
-
-            // ── mini 播放器（底栏上方，常驻） ──
-            // MGAide 口径：mini 不按「有没有在播」显隐，song == null 时卡片照常渲染、
-            // 显示「暂未播放 / —」，队列键与播放键隐藏；上滑展开手势仅在有序列时挂。
-            AnimatedVisibility(
-                visible = !hideBottomUi,
-                enter = fadeIn(tween(220)),
-                exit = fadeOut(tween(220)),
-                modifier = Modifier.align(Alignment.BottomCenter),
-            ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = miniBottom)
-                    .then(if (hasMusic) miniDragGesture else Modifier),
-            ) {
-                MiniPlayer(
-                    song = currentSong,
-                    isPlaying = isPlaying,
-                    previousTrack = if (isPhoneLandscape) null else previousOfCurrent,
-                    nextTrack = if (isPhoneLandscape) null else nextOfCurrent,
-                    onPreviousClick = { viewModel.playPrevious() },
-                    onPlayPauseClick = { viewModel.togglePlayPause() },
-                    onNextClick = { viewModel.playNext() },
-                    onOpenQueue = { if (currentSong != null) queueSheetOpen.value = true },
-                    onExpand = { if (hasMusic) playerSheet?.open() },
-                    sheetState = playerSheet,
-                    sheetCardLayer = miniCardLayer,
-                    sheetContentLayer = miniContentLayer,
-                    miuixBackdrop = backdrop,
-                    blurColors = bottomBlurColors,
-                    horizontalPadding = if (isPhoneLandscape) 0.dp else null,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
             }
         },
     ) {
@@ -929,3 +978,16 @@ private const val KEY_SORT_MODE = "library_sort_mode"
 private const val KEY_GRID_VIEW = "library_grid_view"
 private const val KEY_SECTION_ORDER = "audio_section_order"
 private const val KEY_SECTION_HIDDEN = "audio_section_hidden"
+
+/** 四个底部 tab（竖屏底栏 / 横屏底栏 / 大屏左栏共用同一组图标与文案）。 */
+@Composable
+private fun portraitBottomItems(): List<MgBottomBarItem> = listOf(
+    MgBottomBarItem(TAB_HOME, MgaideIcons.Home, tr("首页", ja = "ホーム", en = "Home", hk = "首頁")),
+    MgBottomBarItem(TAB_LIBRARY, MgaideIcons.Music, tr("曲库", ja = "ライブラリ", en = "Library", hk = "曲庫")),
+    MgBottomBarItem(TAB_BROWSE, MgaideIcons.GridView, tr("音乐库", ja = "ミュージック", en = "Browse", hk = "音樂庫")),
+    MgBottomBarItem(TAB_MINE, MgaideIcons.Contacts, tr("我的", ja = "マイページ", en = "Me", hk = "我的")),
+)
+
+/** 手机横屏底栏（与竖屏同一组 tab）。 */
+@Composable
+private fun landscapeBottomItems(): List<MgBottomBarItem> = portraitBottomItems()
