@@ -1,5 +1,6 @@
 package com.sennagiapp.mgaide.ui.home
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -179,17 +180,19 @@ private fun readLyricTextForPreview(context: android.content.Context, song: Musi
 }
 
 /**
- * 读音频文件内嵌歌词（`MediaMetadataRetriever.METADATA_KEY_LYRICS`）。
- * METADATA_KEY_LYRICS 是 @hide 常量（值 5），公开 SDK 不可引用；按 AOSP 定义传字面值。
+ * 读音频文件内嵌歌词：优先字节级自解析（ID3 USLT / FLAC LYRICS / MP4 ©lyr），
+ * 兜底 `MediaMetadataRetriever`（部分 OEM 不返回该字段）。失败返回空串。
  */
-private fun readEmbeddedLyricsForPreview(context: android.content.Context, audioUri: String?): String {
+internal fun readEmbeddedLyricsForPreview(context: android.content.Context, audioUri: String?): String {
     if (audioUri.isNullOrBlank()) return ""
+    val parsed = com.sennagiapp.mgaide.utils.EmbeddedLyricsReader.read(context, audioUri)
+    if (parsed.isNotBlank()) return parsed
     return runCatching {
         val retriever = android.media.MediaMetadataRetriever()
         try {
             when {
-                audioUri.startsWith("content://") -> retriever.setDataSource(context, android.net.Uri.parse(audioUri))
-                audioUri.startsWith("file://") -> retriever.setDataSource(android.net.Uri.parse(audioUri).path.orEmpty())
+                audioUri.startsWith("content://") -> retriever.setDataSource(context, Uri.parse(audioUri))
+                audioUri.startsWith("file://") -> retriever.setDataSource(Uri.parse(audioUri).path.orEmpty())
                 else -> retriever.setDataSource(audioUri)
             }
             retriever.extractMetadata(5)?.trim().orEmpty()
