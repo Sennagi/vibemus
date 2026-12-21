@@ -66,6 +66,15 @@ internal class MusicPlaybackHistory(
     private val file: File get() = File(app.filesDir, "play_events.json")
     private val fileMutex = Mutex()
 
+    private val settingsPrefs = app.getSharedPreferences(
+        com.sennagiapp.mgaide.data.local.PrefsFiles.Settings,
+        android.content.Context.MODE_PRIVATE,
+    )
+
+    /** 「听歌统计」开关（设置 → 音频，默认开）。关闭后不记会话、不累时长、不起计时器。 */
+    private fun isListeningStatsEnabled(): Boolean =
+        settingsPrefs.getBoolean("listening_stats_enabled", true)
+
     private val _events = MutableStateFlow<List<PlayEvent>>(emptyList())
     val events: StateFlow<List<PlayEvent>> = _events.asStateFlow()
 
@@ -453,6 +462,9 @@ internal class MusicPlaybackHistory(
         cover: String?,
         allowAdopt: Boolean,
     ) {
+        // 「听歌统计」关闭（设置 → 音频）：不开会话、不写事件。与 MGAide 的
+        // isListeningStatsEnabled() 门禁同口径 —— 关闭后播放行为完全不受影响，只是不记录。
+        if (!isListeningStatsEnabled()) return
         awaitLoaded()
         fileMutex.withLock {
             endSessionLocked("paused")
@@ -505,6 +517,8 @@ internal class MusicPlaybackHistory(
 
     /** 每秒心跳：给进行中的会话累加真实时长（上限 5s 防挂起后一次性补大头）。 */
     fun tick(deltaMs: Long) {
+        // 统计被关掉的那一刻起不再累加（计时器循环下一秒也会自行退出，这里是同秒兜底）。
+        if (!isListeningStatsEnabled()) return
         val key = openSessionKey ?: return
         val ts = openSessionTs
         val events = _events.value
@@ -523,9 +537,13 @@ internal class MusicPlaybackHistory(
     fun startPlaybackTimer() {
         playbackTimerJob?.cancel()
         playbackTimerJob = scope.launch(Dispatchers.Default) {
+            // 关闭统计时不起计时器（与 MGAide 一致）；循环内每秒再查一次，
+            // 用户在播放途中关掉统计后计时器自行退出，不必等下一次起播。
+            if (!isListeningStatsEnabled()) return@launch
             awaitLoaded()
             var lastTickAt = System.currentTimeMillis()
             while (isActive) {
+                if (!isListeningStatsEnabled()) break
                 delay(1000L)
                 val now = System.currentTimeMillis()
                 val delta = (now - lastTickAt).coerceIn(0L, 5_000L)
