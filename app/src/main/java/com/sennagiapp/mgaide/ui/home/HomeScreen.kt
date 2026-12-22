@@ -888,7 +888,9 @@ fun HomeScreen(
     // ── mini 播放器：**缩放盒外**、根 Box 直接子节点（MGAide 4627-4681 HomeBottomControls 同结构）──
     // 一镜到底时底栏在缩放盒里随整页被压走，mini 留在这里不被缩放，只靠 miniPlayerMorphOffsetY
     // 自己往下挪 —— 「mini 留下来且下移，不是跟着底栏一起压走」（2026-12-22 用户口径）。
-    // zIndex 3f（MGAide 同款）：高于缩放盒，低于搜索浮层（21f）与 morph 浮层（40f）。
+    // zIndex 3f（MGAide 4655 同款）：**高于 morph 浮层（1f，MGAide 4234 同款）**，mini 盖在浮层之上
+    // 才是「留下来」；低于搜索浮层（21f）与编辑态顶栏（30f）。之前浮层给了 40f，把 mini 整个盖住了，
+    // 进详情页看不到 mini（2026-12-22 用户截图）。
     // 大屏限宽 480dp 居中（MGAide 4656-4659 同口径）；退场与底栏同一条 dock 曲线，缩放原点在卡片下沿。
     // 形变期间不采模糊（MGAide 4650 同款）：浮层在场时采样源会采到浮层大片透明区，
     // mini 模糊出来是一截灰黑；此时置空让 MiniPlayer 走实色降级。
@@ -1183,7 +1185,7 @@ fun HomeScreen(
                     morphCardSnapshot = null
                     morphScope.launch { clearPageSnapshots() }
                 },
-                modifier = Modifier.fillMaxSize().zIndex(40f),
+                modifier = Modifier.fillMaxSize().zIndex(1f),
             ) { _, _, onPageBack ->
                 PlaylistDetailScreen(
                     playlistId = morphingPlaylist.id,
@@ -1223,7 +1225,7 @@ fun HomeScreen(
                     morphCardSnapshot = null
                     morphScope.launch { clearPageSnapshots() }
                 },
-                modifier = Modifier.fillMaxSize().zIndex(40f),
+                modifier = Modifier.fillMaxSize().zIndex(1f),
             ) { _, _, onPageBack ->
                 ListeningHistoryScreen(
                     viewModel = viewModel,
@@ -1260,7 +1262,7 @@ fun HomeScreen(
                     morphCardSnapshot = null
                     morphScope.launch { clearPageSnapshots() }
                 },
-                modifier = Modifier.fillMaxSize().zIndex(40f),
+                modifier = Modifier.fillMaxSize().zIndex(1f),
             ) { _, _, onPageBack ->
                 FavoritesDetailScreen(
                     viewModel = viewModel,
