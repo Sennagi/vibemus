@@ -39,7 +39,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -300,21 +299,41 @@ private fun MineTabWidgets(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
     val pressGate = remember { MineWidgetPressGate() }
-    // 复位刻度：只作兜底（Release 真的丢了的时候，把缩放瞬时归 1，别停在 0.94）
+    // 复位刻度：点击卡片那一刻递增，让 widgetPressSink 立刻 snapTo(1f)（不等回弹的兜底复位，
+    // 浮层盖住后 Release 可能送不到，缩放会停在 0.94）
     var widgetTapTick by remember { mutableIntStateOf(0) }
     val editingNow by rememberUpdatedState(editing)
-    // 点击门控（MGAide `widgetTapWithBounds` 同口径）：等格子里的 widgetPressSink 把缩放弹回 1f
-    // 再量矩形并打开 —— 卡片被抽走/被盖住那一刻本来就在正常比例，返回时无需补复位。
-    // ⚠ 不能在点击那一刻量：按下时格子被缩放，窗口坐标带下沉量、尺寸却是未缩放值。
+    // 点击门控（2026-12-22 用户口径「展开动画不要等按压结束才进行，要直接进行」）：
+    // 不再像 MGAide 那样 awaitPressSettled 等回弹播完 —— 点击当场就打开形变。
+    // 但 bounds 不能直接用：按下时格子被 widgetPressSink 缩放，positionInWindow() 含祖先变换，
+    // 量到的矩形带下沉量（MGAide 注释：形变按它落地就是左/上缺一条）。这里用 gate 回写的
+    // 当前缩放做逆变换，还原成未缩放口径的窗口矩形 —— 缩放绕中心，所以中心不动、边长 ÷ s。
+    // 返回对接：源卡在回弹中途就被抽走，缩放可能停在 0.94~1 之间；落地时 syncMorphTarget 的
+    // 抑制窗口会让 graphicsLayer 按 1f 画（见 widgetPressSink），落地那一帧不会露下沉比例。
     val gatedOpen: (String) -> (bounds: () -> Rect) -> Unit = { id ->
         { bounds ->
             if (!editingNow) {
-                scope.launch {
-                    if (!pressGate.awaitPressSettled()) widgetTapTick++
-                    val b = bounds()
-                    if (b != Rect.Zero) onOpenCard(id) { b }
+                val b = bounds()
+                if (b != Rect.Zero) {
+                    val s = pressGate.sinkScale
+                    val fixed = if (s > 0.01f && s != 1f) {
+                        // 量到的 b 是缩放后的视觉矩形（左上角 + 未缩放 size）：
+                        // positionInWindow 给的是缩放后左上角，size 是未缩放值。
+                        // 视觉边长 = size × s；中心 = 左上 + 视觉边长/2；还原 = 中心 ± size/2。
+                        val visW = b.width * s
+                        val visH = b.height * s
+                        val cx = b.left + visW / 2f
+                        val cy = b.top + visH / 2f
+                        Rect(cx - b.width / 2f, cy - b.height / 2f, cx + b.width / 2f, cy + b.height / 2f)
+                    } else {
+                        b
+                    }
+                    // 立刻复位刻度：浮层盖上来后 pressable 的 Release 可能送不到（MGAide 注释里的
+                    // 「Release 丢了」场景），缩放会停在 0.94。不等回弹就要在这里兜底 ——
+                    // resetKey 一变 widgetPressSink 就 snapTo(1f)，返回落地时卡片一定是正常比例。
+                    widgetTapTick++
+                    onOpenCard(id) { fixed }
                 }
             }
         }

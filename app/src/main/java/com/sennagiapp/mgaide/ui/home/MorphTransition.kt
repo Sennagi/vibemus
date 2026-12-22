@@ -184,6 +184,9 @@ private const val GESTURE_RELEASE_MILLIS = 140
  */
 internal const val MORPH_BACKGROUND_SHRINK = 0.9f
 
+/** 一镜到底期间整页背景模糊半径（dp）：与 MGAide MorphPageBackdrop 的 5dp 同口径。 */
+internal const val MORPH_BACKGROUND_BLUR_DP = 5f
+
 /**
  * 形变浮层的展开放行闸门。
  *
@@ -881,6 +884,7 @@ internal fun MorphPageShell(
      * 等下一帧量到原点再按正确矩形起手：展开动画本身还有 12ms 的起始延迟，观感不受影响。
      */
     val geometryReady = origin != null || !useMorphAnimation
+    val morphStarted = LocalMorphPageStarted.current
     // 没有 navigationevent 分发者时手柄是空转的（返回会失效），这种环境下退回普通 BackHandler
     val navigationEventAvailable =
         androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner.current != null
@@ -902,12 +906,17 @@ internal fun MorphPageShell(
         // 预测性返回的触点 x 是窗口坐标，行程要换算到本层局部坐标（左侧栏展开时原点不为 0）
         containerWindowX = origin?.x ?: 0f,
         interceptBack = interceptBack,
-        morphStarted = LocalMorphPageStarted.current,
+        morphStarted = morphStarted,
         onBackStart = onBackStart,
         onBack = onBack,
     )
 
     val s = morph.state.value
+    // 卡片快照还没裁回来（打开后前 2~3 帧）时整层不画：这一帧中景只有 pageBackground 白底、
+    // 没有卡片画面，画出来就是「放大前闪一下白」（MGAide 同款固有闪白，2026-12-22 用户要求消除）。
+    // geometryReady 守卫只挡了首帧；这里把「有快照可画」也作为放行条件。
+    // slideIn 降级 / 快照裁切失败（started 后仍为 null）时不挡，否则永远不画。
+    val snapshotPending = useMorphAnimation && cardSnapshot == null && !morphStarted
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -918,6 +927,7 @@ internal fun MorphPageShell(
                 val winOrigin = coordinates.positionInWindow()
                 if (winOrigin != containerOrigin) containerOrigin = winOrigin
             }
+            .graphicsLayer { alpha = if (snapshotPending) 0f else 1f }
             .background(scrimColor.copy(alpha = s.bgAlpha))
             .pointerInput(Unit) { }
     ) {

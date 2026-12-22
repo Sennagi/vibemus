@@ -936,6 +936,24 @@ internal class MineWidgetPressGate {
     val isMuted: Boolean
         get() = System.currentTimeMillis() < mutedUntilMillis
 
+    /**
+     * 当前格子的按压缩放（0.94 → 1f 回弹中；未按下时 1f）。
+     *
+     * 由 [widgetPressSink] 的 graphicsLayer 块在绘制期写入（普通字段，不进 snapshot）。
+     * 用途：2026-12-22 用户口径「展开动画不要等按压结束才进行，要直接进行」——
+     * 不等回弹就要在**按下缩放中**量卡片矩形，而 `positionInWindow()` 含祖先变换，
+     * 直接量到的矩形带下沉量（MGAide 正是为了避开它才等回弹）。宿主读这个值做逆变换
+     * 还原未缩放口径（见 `MineContent.gatedOpen`）。
+     */
+    @Volatile
+    var sinkScale: Float = 1f
+        private set
+
+    /** 回写当前缩放（仅 [widgetPressSink] 调用）。 */
+    fun reportSinkScale(scale: Float) {
+        sinkScale = scale
+    }
+
     /** 按下：登记本次回弹（上一次若没正常结束就直接放行，不让点击干等）。 */
     fun onPressDown() {
         pendingSettle?.complete(Unit)
@@ -1072,6 +1090,8 @@ internal fun Modifier.widgetPressSink(
                 val scale = if (gate?.isMuted == true) 1f else sinkScale.value
                 scaleX = scale
                 scaleY = scale
+                // 回写给宿主：不等回弹直接展开时，用它把量到的窗口矩形逆变换回未缩放口径
+                gate?.reportSinkScale(scale)
             }
     }
 
