@@ -56,7 +56,21 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
@@ -342,6 +356,18 @@ fun HomeScreen(
         label = "mineEditDim",
     )
 
+    // ── 小部件拖动光晕（MGAide MineScreen 3876-3891 同款）──
+    // 网格只写光心 / 半径 / 被拖卡矩形；绘制在页面层：拖动期间把整页列表内容录进
+    // glowLayer 当 alpha 遮罩，光只落在已绘制的内容像素上（卡与卡之间不上光），
+    // 并把被拖卡自身矩形抠掉（2026-11-14 用户口径「卡面不上光，只照亮周围控件」）。
+    val mineDragGlow = remember { com.sennagiapp.mgaide.ui.home.MineDragGlowState() }
+    val mineGlowLayer = rememberGraphicsLayer()
+    var mineGlowLayerWindow by remember { mutableStateOf(Offset.Zero) }
+    var mineGlowOverlayWindow by remember { mutableStateOf(Offset.Zero) }
+    val mineGlowPlusPaint = remember { Paint().apply { blendMode = BlendMode.Plus } }
+    val mineGlowMaskPaint = remember { Paint().apply { blendMode = BlendMode.DstIn } }
+    val mineGlowCardPath = remember { Path() }
+
     // 根 Box：MgListPage 与搜索浮层是兄弟节点，浮层盖在最上（MGAide 同款：zIndex 21f）
     Box(modifier = Modifier.fillMaxSize()) {
     // 一镜到底期间实时页面按 0.9 居中缩 + 5px 模糊（MGAide MORPH_BACKGROUND_SHRINK 口径）
@@ -383,6 +409,18 @@ fun HomeScreen(
                         }
                     },
             )
+        },
+        // 光晕遮罩快照（MGAide 4099-4109 同款）：挂在 LazyColumn 的 drawWithContent，
+        // 拖动期间把整页列表内容录进 glowLayer；只在 maskActive 翻转与内容重绘时重录，
+        // 光心跟手不 invalidate 本层（否则每帧重录整页，卡越多越掉帧）。
+        contentDrawWith = {
+            // record 的 lambda 是 CanvasDrawScope，里面的 drawContent() 会解析到内层接收者；
+            // 先把外层 ContentDrawScope 的 drawContent 存成局部值再进 record。
+            val scope = this
+            if (mineDragGlow.maskActive) {
+                mineGlowLayer.record { scope.drawContent() }
+            }
+            drawContent()
         },
         // 曲库页：歌曲数放到折叠标题的副文本区（Miuide 顶栏 bottomContent 槽，随标题折叠上移）
         topBarBottomContent = if (selectedTab == TAB_LIBRARY && displayedLibrary.isNotEmpty()) {
@@ -645,6 +683,7 @@ fun HomeScreen(
                     }
                 },
                 onOpenLibrary = { viewModel.setSelectedBottomTabIndex(TAB_LIBRARY) },
+                dragGlow = mineDragGlow,
             )
             else -> homePageContent(
                 library = library,
@@ -744,6 +783,63 @@ fun HomeScreen(
                 .putString(KEY_SECTION_HIDDEN, HomeSection.hiddenToPrefs(nextHidden))
                 .apply()
         },
+    )
+
+    // ── 拖动光晕浮层（MGAide MineScreen 5043-5096 同款）──
+    // 独立于内容层：只有这一层跟随光心重绘，整页列表内容不参与。
+    // 外层 Plus 提亮画径向光；内层 DstIn 把光乘上内容 alpha（遮罩来自 glowLayer）。
+    // 被拖卡矩形用 ClipOp.Difference 抠掉，卡面一点光都不上。
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { mineGlowOverlayWindow = it.positionInWindow() }
+            .drawWithContent {
+                drawContent()
+                val glowAlpha = mineDragGlow.alpha.value
+                val radius = mineDragGlow.radiusPx
+                if (glowAlpha <= 0.001f || radius <= 0f) return@drawWithContent
+                // 遮罩快照用的是内容层坐标：浮层与内容层通常重合，越位回弹时补上差值
+                val maskShift = mineGlowOverlayWindow - mineGlowLayerWindow
+                val center = mineDragGlow.centerWindow - mineGlowLayerWindow
+                val cardRect = mineDragGlow.cardRectWindow.translate(-mineGlowLayerWindow)
+                val bounds = Rect(
+                    center.x - radius,
+                    center.y - radius,
+                    center.x + radius,
+                    center.y + radius,
+                )
+                drawIntoCanvas { canvas ->
+                    canvas.save()
+                    canvas.translate(maskShift.x, maskShift.y)
+                    canvas.saveLayer(bounds, mineGlowPlusPaint)
+                    val clipCard = cardRect.width > 0f && cardRect.height > 0f
+                    if (clipCard) {
+                        mineGlowCardPath.reset()
+                        mineGlowCardPath.addRoundRect(
+                            RoundRect(cardRect, CornerRadius(22.dp.toPx())),
+                        )
+                        canvas.save()
+                        canvas.clipPath(mineGlowCardPath, ClipOp.Difference)
+                    }
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to Color.White.copy(alpha = 0.34f * glowAlpha),
+                            0.5f to Color.White.copy(alpha = 0.16f * glowAlpha),
+                            1f to Color.Transparent,
+                            center = center,
+                            radius = radius,
+                        ),
+                        radius = radius,
+                        center = center,
+                    )
+                    if (clipCard) canvas.restore()
+                    canvas.saveLayer(bounds, mineGlowMaskPaint)
+                    drawLayer(mineGlowLayer)
+                    canvas.restore()
+                    canvas.restore()
+                    canvas.restore()
+                }
+            },
     )
 
     // ── 编辑态顶栏飞行层（MGAide MineScreen 3220-3290 同款，与底栏同一条官方双曲线）──

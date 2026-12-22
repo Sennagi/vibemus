@@ -375,6 +375,15 @@ fun MgListPage(
      * 这里对应：层级 0.5f，低于内容盒（1f），高于 Scaffold 的 containerColor。
      */
     contentUnderlay: (@Composable () -> Unit)? = null,
+    /**
+     * 挂在 LazyColumn 的 `drawWithContent` 上的额外绘制（2026-12-22）。
+     *
+     * 用途：「我的」页小部件拖动光晕的遮罩快照（MGAide MineScreen `glowLayer.record` 同位置）——
+     * 拖动期间把**整页列表内容**录进一张 graphicsLayer，光晕浮层再用它的 alpha 当遮罩，
+     * 光只落在已绘制的内容像素上（卡片之间的空隙不上光）。
+     * 回调在 [ContentDrawScope] 内执行，必须自己调 `drawContent()`。
+     */
+    contentDrawWith: (androidx.compose.ui.graphics.drawscope.ContentDrawScope.() -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -411,6 +420,7 @@ fun MgListPage(
             contentTransitionModifier = contentTransitionModifier,
             contentOverlay = contentOverlay,
             contentUnderlay = contentUnderlay,
+            contentDrawWith = contentDrawWith,
             content = content,
         )
     }
@@ -451,6 +461,7 @@ private fun MgListPageBody(
     contentTransitionModifier: Modifier = Modifier,
     contentOverlay: (@Composable () -> Unit)? = null,
     contentUnderlay: (@Composable () -> Unit)? = null,
+    contentDrawWith: (androidx.compose.ui.graphics.drawscope.ContentDrawScope.() -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -792,7 +803,12 @@ private fun MgListPageBody(
                                     Modifier
                                 }
                             )
-                            .mouseWheelScroll(listState),
+                            .mouseWheelScroll(listState)
+                            // 遮罩快照钩子（「我的」页拖动光晕）：与 MGAide 同位置 ——
+                            // 挂在 LazyColumn 的 drawWithContent，录到的是整页列表内容。
+                            .then(
+                                contentDrawWith?.let { Modifier.drawWithContent(it) } ?: Modifier
+                            ),
                         overscrollEffect = null,
                         contentPadding = PaddingValues(
                             top = (if (showTopBar) innerPadding.calculateTopPadding() else statusBarPadding) +

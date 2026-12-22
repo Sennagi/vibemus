@@ -152,6 +152,8 @@ internal fun LazyListScope.mineContent(
     /** 打开我的收藏页；[bounds] 同上。 */
     onOpenFavorites: (bounds: () -> Rect) -> Unit,
     onOpenLibrary: () -> Unit,
+    /** 拖动光晕状态：由页面层持有，网格只写光心 / 半径 / 卡矩形，绘制在页面层（MGAide 同款）。 */
+    dragGlow: MineDragGlowState? = null,
 ) {
     // ── 头部：头像 / 昵称（MGAide MineScreen 头像区同款） ──
     item(key = "mine_header") {
@@ -243,6 +245,7 @@ internal fun LazyListScope.mineContent(
             onInsertSlotInfo = onInsertSlotInfo,
             onAddSlotBounds = onAddSlotBounds,
             pendingRevealId = pendingRevealId,
+            dragGlow = dragGlow,
             onOpenCard = { id, bounds ->
                 val base = mineWidgetBaseId(id)
                 when {
@@ -282,6 +285,7 @@ private fun MineTabWidgets(
     onAddSlotBounds: (Rect?) -> Unit,
     pendingRevealId: String?,
     onOpenCard: (id: String, bounds: () -> Rect) -> Unit,
+    dragGlow: MineDragGlowState? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -415,6 +419,9 @@ private fun MineTabWidgets(
                 onLongDragStart = { if (!editing) onWidgetEditingChange(true) },
                 pendingRevealId = pendingRevealId,
                 firstCellIsNew = firstFromEmpty,
+                // 拖动光晕：状态由页面层持有，网格只驱动 alpha 与光心（MGAide 同款）。
+                // 不传时网格内部走 localGlowAlpha，光只亮小部件本身、照不到头像 / 胶囊。
+                dragGlow = dragGlow,
             )
         }
     }
