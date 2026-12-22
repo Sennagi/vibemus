@@ -399,8 +399,15 @@ fun HomeScreen(
     var contentWindowOffsetX by remember { mutableFloatStateOf(0f) }
     var contentWindowOffsetY by remember { mutableFloatStateOf(0f) }
 
-    // mini 播放器一镜到底时**不下沉**（2026-12-22 用户口径「mini 播放器再执行一镜到底时
-    // 不要下移，不用动」）：它随整页一起缩放模糊即可，不再单独让出底部。
+    // mini 播放器一镜到底时的下沉位移（MGAide HomeScreen 945 / 1075 同款）：
+    // 底栏随整页缩放一起被压下去，mini 离屏幕中心远、光靠整页缩放会被抬上去，
+    // 所以要单独给它一个向下的位移，观感才能与底栏一致 —— 一起被压下去。
+    val miniPlayerMorphOffsetY = remember { Animatable(0f) }
+    val miniPlayerMorphTargetPx = with(density) {
+        val navBarsPx = WindowInsets.navigationBars.getBottom(this)
+        val restOffsetPx = 64.dp.toPx() + navBarsPx - 12.dp.toPx()
+        (restOffsetPx - 10.dp.toPx()).coerceAtLeast(46.dp.toPx())
+    }
 
     /** 把主内容层里 [left, top, width, height]（窗口坐标）那块裁成位图（MGAide captureCardSnapshot）。 */
     suspend fun captureCardSnapshot(left: Float, top: Float, width: Float, height: Float): android.graphics.Bitmap? =
@@ -455,6 +462,8 @@ fun HomeScreen(
             releaseMorph()
             launch { morphBackgroundScale.animateTo(MORPH_BACKGROUND_SHRINK, tween(560, easing = FastOutSlowInEasing)) }
             launch { managePageBlurRadius.animateTo(MORPH_BACKGROUND_BLUR_DP, tween(560, easing = FastOutSlowInEasing)) }
+            // mini 与整页缩放同时下沉（MGAide 560ms 同款）
+            launch { miniPlayerMorphOffsetY.animateTo(miniPlayerMorphTargetPx, tween(560, easing = FastOutSlowInEasing)) }
         }
     }
 
@@ -468,16 +477,18 @@ fun HomeScreen(
         morphScope.launch {
             managePageBlurRadius.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
         }
+        // mini 回程（MGAide 350ms 同款）
+        morphScope.launch {
+            miniPlayerMorphOffsetY.animateTo(0f, tween(350, easing = FastOutSlowInEasing))
+        }
     }
     fun closePlaylistMorph() = closeMorph()
     fun closeHistoryMorph() = closeMorph()
     fun closeFavoritesMorph() = closeMorph()
-    // 编辑态 / 一镜到底都隐藏底栏与 mini 播放器（走同一条 dock 曲线）。
-    // 一镜到底期间底栏 + mini 不能留在实时缩放页里：缩放盒绕屏幕中心缩，离中心越远被抬得越多，
-    // mini 比底栏离中心远，看起来就是「mini 上移得比底栏更多」（2026-12-22 用户反馈）。
-    // 让它们跟搜索态 / 编辑态一样从 400ms 几何 + 150ms 模糊退场，不再有「谁上移更多」的对比。
-    // 之前试过绕底部中心缩放（transformOrigin 0.5f/1f），顶部内容会整体向下收，观感更不对，已回退。
-    val hideBottomUi = isMineTabNow && (mineWidgetEditing || anyMorphPageOpen)
+    // 编辑态隐藏底栏与 mini 播放器（走 dock 曲线）。
+    // 一镜到底**不**走这里：底栏 + mini 要随实时页面一起缩放（MGAide 同款），
+    // 不能用搜索态那套模糊淡出，否则就成了「消失」而不是「下沉」。
+    val hideBottomUi = isMineTabNow && mineWidgetEditing
 
     // ── 搜索态退场动画（MGAide HomeScreen 2716-2776 同款）──
     // 顶栏/页面退场透明度（官方 rememberGlassSearchBarAlpha）：进搜索时顶栏与内容一起淡出，
@@ -777,11 +788,15 @@ fun HomeScreen(
 
                 // mini 播放器（底栏上方，常驻）。大屏限宽 480dp 居中（MGAide 4656-4659 同口径）。
                 // 退场与底栏同一条 dock 曲线（MGAide 4675-4680）；缩放原点在卡片下沿。
-                // 一镜到底期间与底栏一起走这条曲线退场（2026-12-22）：不单独下沉，也不留在缩放盒里被抬上去。
+                // 一镜到底下沉（MGAide 4660-4667 同款）：morph 位移直接加到 y 上，与整页缩放同时进行。
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .offset { IntOffset(0, if (bottomBarDockedAway) 4000 else 0) }
+                        .offset {
+                            val morph = miniPlayerMorphOffsetY.value
+                            val hidden = if (bottomBarDockedAway) 4000 else 0
+                            IntOffset(0, (morph + hidden).roundToInt())
+                        }
                         .dockFadeBlur(
                             progress = { glassDockProgress.coerceIn(0f, 1f) },
                             blurPx = { 50f * glassDockBlurProgress.coerceIn(0f, 1f) },
