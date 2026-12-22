@@ -88,7 +88,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
+import android.view.WindowManager
 import kotlinx.coroutines.CancellationException
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -182,6 +185,26 @@ fun HomeScreen(
     val miniContentLayer = rememberGraphicsLayer()
     val density = LocalDensity.current
     val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    // 屏幕硬件圆角（px）：一镜到底过渡态全程按它裁（视觉半径恒定），对齐 MGAide HomeScreen 850-864。
+    // WindowInsets.getRoundedCorner(int) 是 API 31+ 方法，Android 11 及以下会抛 NoSuchMethodError
+    //（Error 类型，catch(Exception) 抓不到），所以先按 SDK 版本判一次；拿不到时为 0f（不裁）。
+    // 之前这里写死 36.dp，和机器实际圆角对不上，过渡态四角会露出来（2026-12-22 用户反馈）。
+    val configuration = LocalConfiguration.current
+    val screenCornerRadius = remember(configuration.screenWidthDp, configuration.screenHeightDp) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                val windowMetrics = windowManager.currentWindowMetrics
+                val insets = windowMetrics.windowInsets
+                @SuppressLint("WrongConstant")
+                insets.getRoundedCorner(0)?.radius?.toFloat() ?: 0f
+            } catch (_: Exception) {
+                0f
+            }
+        } else {
+            0f
+        }
+    }
     val screenHeightState = rememberUpdatedState(screenHeightPx)
     val miniDragGesture = remember(playerSheet) {
         playerSheet?.let { Modifier.playerSheetDragGesture(it) { screenHeightState.value } } ?: Modifier
@@ -1114,7 +1137,7 @@ fun HomeScreen(
                 gestureEnabled = predictiveBackEnabled,
                 screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
                 screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
-                screenCornerRadius = with(density) { 36.dp.toPx() },
+                screenCornerRadius = screenCornerRadius,
                 scrimColor = scrim,
                 pageBackground = pageBg,
                 sourceCornerRadiusDp = 24f,
@@ -1154,7 +1177,7 @@ fun HomeScreen(
                 gestureEnabled = predictiveBackEnabled,
                 screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
                 screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
-                screenCornerRadius = with(density) { 36.dp.toPx() },
+                screenCornerRadius = screenCornerRadius,
                 scrimColor = scrim,
                 pageBackground = pageBg,
                 sourceCornerRadiusDp = 20f,
@@ -1191,7 +1214,7 @@ fun HomeScreen(
                 gestureEnabled = predictiveBackEnabled,
                 screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
                 screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
-                screenCornerRadius = with(density) { 36.dp.toPx() },
+                screenCornerRadius = screenCornerRadius,
                 scrimColor = scrim,
                 pageBackground = pageBg,
                 sourceCornerRadiusDp = 20f,
