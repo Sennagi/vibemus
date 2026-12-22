@@ -215,7 +215,7 @@ internal fun PlayerCommentsView(
                                 state.hasBili && state.hasNetease -> tr("两个社区都还没有评论", ja = "どちらのコミュニティにもまだコメントがありません", en = "No comments on either platform yet", hk = "兩個社區都仲未有評論")
                                 state.hasBili -> tr("这首歌没有关联的 B 站视频", ja = "この曲に紐づく bilibili 動画がありません", en = "No bilibili video linked to this song", hk = "呢首歌冇關聯嘅 B 站影片")
                                 state.hasNetease -> tr("这首歌没有网易云链接", ja = "この曲に NetEase のリンクがありません", en = "No NetEase link for this song", hk = "呢首歌冇網易雲連結")
-                                else -> tr("这首歌曲没有平台上架", ja = "この曲はどのプラットフォームにも配信されていません", en = "This song isn't on any platform", hk = "呢首歌冇平台上架")
+                                else -> tr("尚未绑定平台", ja = "プラットフォーム未連携", en = "No platform linked yet", hk = "尚未綁定平台")
                             },
                             emptyHint = "",
                             accentColor = accentColor,

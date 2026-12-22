@@ -1811,12 +1811,12 @@ fun PlayerOverlayScreen(
                                     .mouseWheelScroll(tabletLyricsPagerState)
                             ) { page ->
                                 if (page == 0) {
-                                    LocalNoCommentsPlaceholder(
-                                        active = tabletLyricsPagerState.settledPage == 0,
-                                        viewModel = viewModel,
+                                    PlayerCommentsView(
+                                        state = commentsState,
                                         accentColor = playerAccent,
+                                        viewModel = viewModel,
                                         seekBarMode = seekBarMode,
-                                        commentsState = commentsState,
+                                        active = tabletLyricsPagerState.settledPage == 0,
                                     )
                                 } else {
                                     LyricsView(
@@ -1886,12 +1886,12 @@ fun PlayerOverlayScreen(
                                 // 就像向左滑动后右边出现歌词一样自然」——评论必须是 pager 的一页，
                                 // 靠横滑进出，而不是覆盖层。
                                 when (page) {
-                                    0 -> LocalNoCommentsPlaceholder(
-                                        active = landscapePagerState.settledPage == 0,
-                                        viewModel = viewModel,
+                                    0 -> PlayerCommentsView(
+                                        state = commentsState,
                                         accentColor = playerAccent,
+                                        viewModel = viewModel,
                                         seekBarMode = seekBarMode,
-                                        commentsState = commentsState,
+                                        active = landscapePagerState.settledPage == 0,
                                     )
                                     1 -> PlayerControlsView(
                                         viewModel = viewModel,
@@ -2091,12 +2091,12 @@ fun PlayerOverlayScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         when (page) {
                             // 负一屏：封面左侧，手指往右滑到这里看当前歌曲的两平台评论
-                            0 -> LocalNoCommentsPlaceholder(
-                                active = pagerState.settledPage == 0,
-                                viewModel = viewModel,
+                            0 -> PlayerCommentsView(
+                                state = commentsState,
                                 accentColor = playerAccent,
+                                viewModel = viewModel,
                                 seekBarMode = seekBarMode,
-                                commentsState = commentsState,
+                                active = pagerState.settledPage == 0,
                                 artworkAnchor = PlayerSheetArtworkAnchor.COMMENTS_PAGE,
                             )
                             1 -> PlayerControlsView(
@@ -5768,37 +5768,3 @@ internal fun Modifier.fadeMarqueeEdges(
  * 被拉进屏幕 25dp 左右，露出一条边，而主卡片仍在正中。
  */
 private val EDIT_PREVIEW_SIDE_GAP = 20.dp
-
-/**
- * 评论负一屏（pager 第 0 页）：顶部控制区 + 评论列表 + 底部输入条。
- *
- * 2026-12-21 用户「把播放界面左侧的评论区 UI 完善一下，顶栏要保留，评论部分从 MGAide
- * 迁移过来，后面让用户自己填写 BV 号之后用得上」：展示层照抄 MGAide `PlayerCommentsView`，
- * 数据目前恒为空（显示「这首歌曲没有平台上架」空态），后续接 BV 号时填充 [commentsState]。
- *
- * @param active 本页是否正落定在当前 pager 页（按 settledPage 传入）
- * @param commentsState 一首歌一份的评论状态（宿主持有）
- */
-@Composable
-private fun LocalNoCommentsPlaceholder(
-    active: Boolean,
-    viewModel: MusicViewModel,
-    accentColor: Color,
-    seekBarMode: SeekBarMode,
-    commentsState: PlayerCommentsState,
-    artworkAnchor: PlayerSheetArtworkAnchor? = null,
-) {
-    if (!active && commentsState.items.isEmpty()) {
-        // 未落定且无数据：不组合整页（与原占位行为一致，避免三份 pager 同时跑顶栏动画）
-        Box(modifier = Modifier.fillMaxSize())
-        return
-    }
-    PlayerCommentsView(
-        state = commentsState,
-        accentColor = accentColor,
-        viewModel = viewModel,
-        seekBarMode = seekBarMode,
-        active = active,
-        artworkAnchor = artworkAnchor,
-    )
-}
