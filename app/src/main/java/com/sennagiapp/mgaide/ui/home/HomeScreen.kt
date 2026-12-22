@@ -68,7 +68,6 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -114,6 +113,9 @@ import com.sennagiapp.mgaide.ui.components.dockFadeBlur
 import com.sennagiapp.mgaide.ui.search.glassSearchBarTransition
 import com.sennagiapp.mgaide.ui.search.rememberGlassSearchBarAlpha
 import com.sennagiapp.mgaide.ui.theme.rgbGradientPageBase
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurBlendMode
+import top.yukonga.miuix.kmp.blur.BlurDefaults
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
@@ -400,12 +402,16 @@ fun HomeScreen(
     var contentWindowOffsetX by remember { mutableFloatStateOf(0f) }
     var contentWindowOffsetY by remember { mutableFloatStateOf(0f) }
 
-    // mini 播放器一镜到底时的下沉（2026-12-22 用户「动画没绑定底栏吗」）：
-    // 底栏是被整页缩放绕屏幕中心**被动**带下去的，位移 = (1 - s) × 屏幕中心到底栏中心的距离。
-    // mini 离中心更远，被整页缩放抬得更多，所以 offset 要把两者到中心距离的差补回来：
-    //   offset = (1 - s) × (dyBar - dyMini)   —— dyBar - dyMini 即 mini 中心到底栏中心的距离
-    // 直接由 morphBackgroundScale 推导、不另起动画：同一个值驱动，曲线天然一致，不会各走各的。
-    var miniPlayerHeightPx by remember { mutableFloatStateOf(0f) }
+    // mini 播放器一镜到底时的下沉位移（MGAide HomeScreen 945 / 1075 同款）：
+    // 底栏在缩放盒里、随整页一起被压走；mini **留在缩放盒外**（见下方根 Box 下的 mini 节点），
+    // 不被缩放，只靠自己这段位移往下挪 —— 「mini 留下来且下移，不是跟着底栏一起压走」
+    //（2026-12-22 用户口径）。
+    val miniPlayerMorphOffsetY = remember { Animatable(0f) }
+    val miniPlayerMorphTargetPx = with(density) {
+        val navBarsPx = WindowInsets.navigationBars.getBottom(this)
+        val restOffsetPx = 64.dp.toPx() + navBarsPx - 12.dp.toPx()
+        (restOffsetPx - 10.dp.toPx()).coerceAtLeast(46.dp.toPx())
+    }
 
     /** 把主内容层里 [left, top, width, height]（窗口坐标）那块裁成位图（MGAide captureCardSnapshot）。 */
     suspend fun captureCardSnapshot(left: Float, top: Float, width: Float, height: Float): android.graphics.Bitmap? =
@@ -460,7 +466,8 @@ fun HomeScreen(
             releaseMorph()
             launch { morphBackgroundScale.animateTo(MORPH_BACKGROUND_SHRINK, tween(560, easing = FastOutSlowInEasing)) }
             launch { managePageBlurRadius.animateTo(MORPH_BACKGROUND_BLUR_DP, tween(560, easing = FastOutSlowInEasing)) }
-            // mini 下沉不另起动画：offset 由 morphBackgroundScale 推导，与底栏同一条曲线
+            // mini 留在缩放盒外，自己往下挪（MGAide 560ms 同款）
+            launch { miniPlayerMorphOffsetY.animateTo(miniPlayerMorphTargetPx, tween(560, easing = FastOutSlowInEasing)) }
         }
     }
 
@@ -473,6 +480,10 @@ fun HomeScreen(
         }
         morphScope.launch {
             managePageBlurRadius.animateTo(0f, tween(320, easing = FastOutSlowInEasing))
+        }
+        // mini 回程（MGAide 350ms 同款）
+        morphScope.launch {
+            miniPlayerMorphOffsetY.animateTo(0f, tween(350, easing = FastOutSlowInEasing))
         }
     }
     fun closePlaylistMorph() = closeMorph()
@@ -778,68 +789,6 @@ fun HomeScreen(
                         )
                     }
                 }
-
-                // mini 播放器（底栏上方，常驻）。大屏限宽 480dp 居中（MGAide 4656-4659 同口径）。
-                // 退场与底栏同一条 dock 曲线（MGAide 4675-4680）；缩放原点在卡片下沿。
-                // 一镜到底下沉（MGAide 4660-4667 同款）：morph 位移直接加到 y 上，与整页缩放同时进行。
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .onSizeChanged { miniPlayerHeightPx = it.height.toFloat() }
-                        .offset {
-                            val s = morphBackgroundScale.value
-                            val morph = if (s < 0.999f && miniPlayerHeightPx > 0f) {
-                                // 这个 Box 贴屏幕底边（BottomCenter），高度已含 miniBottom padding，
-                                // 所以它的几何中心距屏幕底边就是 height / 2；底栏中心按 bottomBarHeight / 2 算。
-                                val dyMini = miniPlayerHeightPx / 2f
-                                val dyBar = bottomBarHeight.toPx() / 2f
-                                (1f - s) * (dyBar - dyMini)
-                            } else 0f
-                            val hidden = if (bottomBarDockedAway) 4000 else 0
-                            IntOffset(0, (morph + hidden).roundToInt())
-                        }
-                        .dockFadeBlur(
-                            progress = { glassDockProgress.coerceIn(0f, 1f) },
-                            blurPx = { 50f * glassDockBlurProgress.coerceIn(0f, 1f) },
-                            scale = { 1f - 0.28f * glassDockProgress.coerceIn(0f, 1f) },
-                            originY = 1f,
-                        ),
-                ) {
-                    val railInset = com.sennagiapp.mgaide.ui.home.LocalRailContentInset.current
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = railInset)
-                            .then(
-                                if (isWideUiNow) {
-                                    val maxWidth = (screenWidthDp.dp - railInset - 24.dp).coerceAtLeast(320.dp)
-                                    Modifier.width(minOf(480.dp, maxWidth))
-                                } else {
-                                    Modifier.fillMaxWidth()
-                                }
-                            )
-                            .padding(bottom = if (isWideUiNow) 20.dp else miniBottom)
-                            .then(if (hasMusic) miniDragGesture else Modifier),
-                    ) {
-                        MiniPlayer(
-                            song = currentSong,
-                            isPlaying = isPlaying,
-                            previousTrack = previousOfCurrent,
-                            nextTrack = nextOfCurrent,
-                            onPreviousClick = { viewModel.playPrevious() },
-                            onPlayPauseClick = { viewModel.togglePlayPause() },
-                            onNextClick = { viewModel.playNext() },
-                            onOpenQueue = { if (currentSong != null) queueSheetOpen.value = true },
-                            onExpand = { if (hasMusic) playerSheet?.open() },
-                            sheetState = playerSheet,
-                            sheetCardLayer = miniCardLayer,
-                            sheetContentLayer = miniContentLayer,
-                            miuixBackdrop = backdrop,
-                            blurColors = bottomBlurColors,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
             }
         },
     ) {
@@ -932,6 +881,75 @@ fun HomeScreen(
                 onRefresh = { homeRandomSeed.intValue++ },
                 onCustomize = { sectionSheetOpen = true },
                 onRescan = { viewModel.scanLibrary(force = true) },
+            )
+        }
+    }
+
+    // ── mini 播放器：**缩放盒外**、根 Box 直接子节点（MGAide 4627-4681 HomeBottomControls 同结构）──
+    // 一镜到底时底栏在缩放盒里随整页被压走，mini 留在这里不被缩放，只靠 miniPlayerMorphOffsetY
+    // 自己往下挪 —— 「mini 留下来且下移，不是跟着底栏一起压走」（2026-12-22 用户口径）。
+    // zIndex 3f（MGAide 同款）：高于缩放盒，低于搜索浮层（21f）与 morph 浮层（40f）。
+    // 大屏限宽 480dp 居中（MGAide 4656-4659 同口径）；退场与底栏同一条 dock 曲线，缩放原点在卡片下沿。
+    // 形变期间不采模糊（MGAide 4650 同款）：浮层在场时采样源会采到浮层大片透明区，
+    // mini 模糊出来是一截灰黑；此时置空让 MiniPlayer 走实色降级。
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .zIndex(3f)
+            .offset {
+                val morph = miniPlayerMorphOffsetY.value
+                val hidden = if (bottomBarDockedAway) 4000 else 0
+                IntOffset(0, (morph + hidden).roundToInt())
+            }
+            .dockFadeBlur(
+                progress = { glassDockProgress.coerceIn(0f, 1f) },
+                blurPx = { 50f * glassDockBlurProgress.coerceIn(0f, 1f) },
+                scale = { 1f - 0.28f * glassDockProgress.coerceIn(0f, 1f) },
+                originY = 1f,
+            ),
+    ) {
+        val railInset = com.sennagiapp.mgaide.ui.home.LocalRailContentInset.current
+        // 悬浮底栏模糊色与 MgListPage 同口径（surface@0.7 SrcOver）；无采样源时为 null
+        val miniBackdrop = if (anyMorphPageOpen) null else templateBackdrop.value
+        val miniBlurColors = if (miniBackdrop != null) BlurDefaults.blurColors(
+            blendColors = listOf(
+                BlendColorEntry(rgbGradientPageBase(MiuixTheme.colorScheme.surface).copy(alpha = 0.7f), BlurBlendMode.SrcOver)
+            ),
+            brightness = 0f,
+            contrast = 1f,
+            saturation = 1f,
+        ) else null
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = railInset)
+                .then(
+                    if (isWideUiNow) {
+                        val maxWidth = (screenWidthDp.dp - railInset - 24.dp).coerceAtLeast(320.dp)
+                        Modifier.width(minOf(480.dp, maxWidth))
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+                )
+                .padding(bottom = if (isWideUiNow) 20.dp else miniBottom)
+                .then(if (hasMusic) miniDragGesture else Modifier),
+        ) {
+            MiniPlayer(
+                song = currentSong,
+                isPlaying = isPlaying,
+                previousTrack = previousOfCurrent,
+                nextTrack = nextOfCurrent,
+                onPreviousClick = { viewModel.playPrevious() },
+                onPlayPauseClick = { viewModel.togglePlayPause() },
+                onNextClick = { viewModel.playNext() },
+                onOpenQueue = { if (currentSong != null) queueSheetOpen.value = true },
+                onExpand = { if (hasMusic) playerSheet?.open() },
+                sheetState = playerSheet,
+                sheetCardLayer = miniCardLayer,
+                sheetContentLayer = miniContentLayer,
+                miuixBackdrop = miniBackdrop,
+                blurColors = miniBlurColors,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
