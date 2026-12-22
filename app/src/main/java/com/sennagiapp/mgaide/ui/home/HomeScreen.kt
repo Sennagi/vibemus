@@ -340,13 +340,29 @@ fun HomeScreen(
     var favoritesMorphBounds by remember { mutableStateOf<Rect?>(null) }
     // 任一 morph 浮层打开中
     val anyMorphPageOpen = playlistMorphTarget != null || historyMorphOpen || favoritesMorphOpen
-    // 正在 morph 的源卡 id（mineContent 据此让那张卡原位 alpha 0 占位；冻结快照前就要生效）
-    val mineMorphWidgetId: String? = when {
+    // 正在 morph 的源卡 id（mineContent 据此让那张卡原位 alpha 0 占位；冻结快照前就要生效）。
+    //
+    // ⚠ 占位不能和浮层同一帧就上（MGAide 1766 行同款坑）：浮层首帧为避开「原点还没实测」
+    // 会整层透明（MorphPageShell 的 geometryReady 守卫），源卡要是同时 alpha 0，这一帧就成了
+    // 「卡片没了、浮层也什么都没画」的空窗 —— 用户反馈「放大前有一帧小部件位置空白」。
+    // 等浮层真正画出第一帧（跨两个帧边界）再让位，那时卡片快照已正好盖在源卡上。
+    var mineMorphSourceHidden by remember { mutableStateOf(false) }
+    val mineMorphTargetId: String? = when {
         playlistMorphTarget != null -> playlistMorphTarget!!.id
         historyMorphOpen -> "history"
         favoritesMorphOpen -> "favorites"
         else -> null
     }
+    LaunchedEffect(mineMorphTargetId) {
+        if (mineMorphTargetId != null) {
+            withFrameNanos { }
+            withFrameNanos { }
+            mineMorphSourceHidden = true
+        } else {
+            mineMorphSourceHidden = false
+        }
+    }
+    val mineMorphWidgetId: String? = if (mineMorphSourceHidden) mineMorphTargetId else null
     val morphScope = rememberCoroutineScope()
     // 主内容层 / 卡片截图层 / chrome 录制层（MGAide 同名）
     val mainGraphicsLayer = rememberGraphicsLayer()
@@ -393,8 +409,11 @@ fun HomeScreen(
             morphCardCaptureLayer.record(density, LayoutDirection.Ltr, IntSize(w, h)) {
                 translate(-x.toFloat(), -y.toFloat()) { drawLayer(mainGraphicsLayer) }
             }
+            // 回读前等一帧：record 只是入队，层要下一帧才光栅化到位，立即 toImageBitmap 可能拿到空层
+            withFrameNanos { }
             morphCardCaptureLayer.toImageBitmap().asAndroidBitmap()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.w("VibeMus", "captureCardSnapshot failed", e)
             null
         }
 
@@ -414,8 +433,8 @@ fun HomeScreen(
     suspend fun freezePageAndStartMorph() {
         withFrameNanos { }
         withFrameNanos { }
-        // 源卡的原地 alpha 0 占位已经在组合期由 mineMorphWidgetId 生效（见 mineContent），
-        // 这里再等一帧让那一帧画完，再补拍令牌保证整页快照录的是「源卡已藏起来之后」的最新一帧。
+        // 源卡占位由 LaunchedEffect 跨两个帧边界后才压上（见 mineMorphSourceHidden 注释），
+        // 这里再等一帧让「源卡已藏」那一帧画完，再补拍令牌保证整页快照录的是最新一帧。
         withFrameNanos { }
         mainLayerCaptureToken++
         withFrameNanos { }
