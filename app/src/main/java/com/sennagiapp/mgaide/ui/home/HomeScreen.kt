@@ -518,6 +518,11 @@ fun HomeScreen(
                 val s = morphBackgroundScale.value
                 scaleX = s
                 scaleY = s
+                // 绕**底部中心**缩放（2026-12-22 用户「mini 播放器还是上移了很多，比底栏的上升
+                // 距离更远」）：绕默认中心缩放时，底部元素会整体向屏幕中心收 —— 底栏和 mini
+                // 都会被「抬」上去一大截。改为绕底边缩放：底栏钉在原位不动，mini 只随自身高度
+                // 收 5%（约 12px），肉眼几乎不可见；整页缩放 + 模糊的观感不变。
+                transformOrigin = TransformOrigin(0.5f, 1f)
             }
             .dockFadeBlur(
                 progress = { 0f },
