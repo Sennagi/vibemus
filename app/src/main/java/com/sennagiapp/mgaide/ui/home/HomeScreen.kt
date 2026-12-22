@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -53,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -68,14 +69,20 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
@@ -100,6 +107,11 @@ import com.sennagiapp.mgaide.ui.components.RootOverlay
 import com.sennagiapp.mgaide.ui.search.SearchModeEasing
 import com.sennagiapp.mgaide.data.mine.MinePlaylist
 import com.sennagiapp.mgaide.ui.components.dockFadeBlur
+import com.sennagiapp.mgaide.ui.search.glassSearchBarTransition
+import com.sennagiapp.mgaide.ui.search.rememberGlassSearchBarAlpha
+import com.sennagiapp.mgaide.ui.theme.rgbGradientPageBase
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -309,42 +321,183 @@ fun HomeScreen(
         if (!mineWidgetEditing && mineWidgetAddSheet) mineWidgetAddSheet = false
     }
 
-    // ── 「我的」页歌单卡 → 歌单详情页 一镜到底（MGAide openFavoritesMorphDetail 同口径）──
-    // 背景：实时页面按 0.9 居中缩 + 5px 模糊（560ms FastOutSlowIn）；源卡原位 alpha 0 占位；
-    // 浮层：MorphPageShell 从卡片矩形展开，快照层前 1/3 段淡出。
+    // ── 「我的」页卡片 → 二级页 一镜到底（MGAide HomeScreen 915-1057 / 1089-1140 同款）──
+    //
+    // 形变背景不是实时页面，而是**点击那一帧冻结的整页快照**（内容层 + chrome 层两张纹理）：
+    // 形变期间实时页面不再绘制，只对这两张纹理做 0.9 缩放 + 5px 模糊 —— 每帧缩放并模糊
+    // 整棵 HomeScreen 等于每帧重建一层全屏离屏层，是掉帧第一来源（MGAide 2026-11-17 口径）。
+    //
+    // 预测性返回时看到的背景就是这张快照：冻页前先把源卡 alpha 0 压上再回读，快照里
+    // 不留原位卡片（MGAide 2026-11-11 / 11-28 两次修的都是这个）。VibeMus 此前用实时页面
+    // 缩放，源卡又只在歌单路径隐藏，返回时原位卡片就露出来了。
     var playlistMorphTarget by remember { mutableStateOf<MinePlaylist?>(null) }
     var playlistMorphBounds by remember { mutableStateOf<Rect?>(null) }
-    // ── 「我的」页听歌记录卡 → 听歌记录页 一镜到底（与歌单卡同一套背景缩放/模糊）──
+    // ── 「我的」页听歌记录卡 → 听歌记录页 一镜到底 ──
     var historyMorphOpen by remember { mutableStateOf(false) }
     var historyMorphBounds by remember { mutableStateOf<Rect?>(null) }
     // ── 「我的」页我的收藏卡 → 我的收藏页 一镜到底 ──
     var favoritesMorphOpen by remember { mutableStateOf(false) }
     var favoritesMorphBounds by remember { mutableStateOf<Rect?>(null) }
-    val morphBgScale = remember { Animatable(1f) }
-    val morphBgBlur = remember { Animatable(0f) }
-    val playlistMorphStarted = remember { mutableStateOf(false) }
+    // 任一 morph 浮层打开中
+    val anyMorphPageOpen = playlistMorphTarget != null || historyMorphOpen || favoritesMorphOpen
+    // 正在 morph 的源卡 id（mineContent 据此让那张卡原位 alpha 0 占位；冻结快照前就要生效）
+    val mineMorphWidgetId: String? = when {
+        playlistMorphTarget != null -> playlistMorphTarget!!.id
+        historyMorphOpen -> "history"
+        favoritesMorphOpen -> "favorites"
+        else -> null
+    }
     val morphScope = rememberCoroutineScope()
+    // 主内容层 / 卡片截图层 / chrome 录制层（MGAide 同名）
+    val mainGraphicsLayer = rememberGraphicsLayer()
+    val morphCardCaptureLayer = rememberGraphicsLayer()
+    val morphChromeCaptureLayer = rememberGraphicsLayer()
+    var morphPageSnapshot by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var morphChromeSnapshot by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    // 点击时裁下的源卡位图（浮层首帧盖在源卡上）
+    var morphCardSnapshot by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val morphBackgroundScale = remember { Animatable(1f) }
+    val managePageBlurRadius = remember { Animatable(0f) }
+    // 展开放行闸门：快照就绪前浮层停在起点卡态（LocalMorphPageStarted）
+    var morphAnimStarted by remember { mutableStateOf(false) }
+    // chrome 层 / 主内容层按需录一帧（写 token 才录），平时不每帧录整页
+    var morphChromeCaptureToken by remember { mutableIntStateOf(0) }
+    var morphChromeRecordedToken by remember { mutableIntStateOf(0) }
+    var mainLayerCaptureToken by remember { mutableIntStateOf(0) }
+    var mainLayerRecordedToken by remember { mutableIntStateOf(0) }
+    // 主内容盒在窗口里的偏移（卡片 bounds 是窗口坐标，截图时要减掉）
+    var contentWindowOffsetX by remember { mutableFloatStateOf(0f) }
+    var contentWindowOffsetY by remember { mutableFloatStateOf(0f) }
+
+    // mini 播放器进入二级页时往下沉，让出底部（MGAide 1059-1079）：
+    // 从悬浮位沉到「窗口底边上方 10dp」，下限 46dp（手势导航机型兜底）。
+    val miniPlayerMorphOffsetY = remember { Animatable(0f) }
+    val miniPlayerMorphTargetPx = with(density) {
+        val navBarsPx = WindowInsets.navigationBars.getBottom(this)
+        val restOffsetPx = 64.dp.toPx() + navBarsPx - 12.dp.toPx()
+        (restOffsetPx - 10.dp.toPx()).coerceAtLeast(46.dp.toPx())
+    }
+
+    /** 把主内容层里 [left, top, width, height]（窗口坐标）那块裁成位图（MGAide captureCardSnapshot）。 */
+    suspend fun captureCardSnapshot(left: Float, top: Float, width: Float, height: Float): android.graphics.Bitmap? =
+        try {
+            mainLayerCaptureToken++
+            withFrameNanos { }
+            withFrameNanos { }
+            val x = (left - contentWindowOffsetX).toInt().coerceAtLeast(0)
+            val y = (top - contentWindowOffsetY).toInt().coerceAtLeast(0)
+            val w = width.toInt().coerceAtLeast(1)
+                .coerceAtMost((mainGraphicsLayer.size.width - x).coerceAtLeast(1))
+            val h = height.toInt().coerceAtLeast(1)
+                .coerceAtMost((mainGraphicsLayer.size.height - y).coerceAtLeast(1))
+            morphCardCaptureLayer.record(density, LayoutDirection.Ltr, IntSize(w, h)) {
+                translate(-x.toFloat(), -y.toFloat()) { drawLayer(mainGraphicsLayer) }
+            }
+            morphCardCaptureLayer.toImageBitmap().asAndroidBitmap()
+        } catch (_: Exception) {
+            null
+        }
+
+    /** GraphicsLayer → 软件位图（ARGB_8888）：冻结快照必须是独立拷贝，不能引用 layer 显存。 */
+    suspend fun freezeLayerSnapshot(layer: GraphicsLayer): android.graphics.Bitmap? = try {
+        val hw = layer.toImageBitmap().asAndroidBitmap()
+        if (hw.config == android.graphics.Bitmap.Config.HARDWARE) hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else hw
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * 冻结整页快照并放行形变（MGAide freezePageAndStartMorph）。
+     * 必须等浮层先按「起点卡态」上屏、源卡隐藏后的那一帧画完再回读，快照里才不会留着
+     * 原位卡片、首帧也不会空洞。chrome 层与内容层各回读一张，绘制时叠在一起。
+     */
+    suspend fun freezePageAndStartMorph() {
+        withFrameNanos { }
+        withFrameNanos { }
+        // 源卡的原地 alpha 0 占位已经在组合期由 mineMorphWidgetId 生效（见 mineContent），
+        // 这里再等一帧让那一帧画完，再补拍令牌保证整页快照录的是「源卡已藏起来之后」的最新一帧。
+        withFrameNanos { }
+        mainLayerCaptureToken++
+        withFrameNanos { }
+        withFrameNanos { }
+        morphPageSnapshot = freezeLayerSnapshot(mainGraphicsLayer)
+        morphChromeSnapshot = freezeLayerSnapshot(morphChromeCaptureLayer)
+        // 快照层先上屏一帧再放行动画，展开首帧不会露出实时页面
+        withFrameNanos { }
+        morphAnimStarted = true
+    }
+
+    suspend fun clearPageSnapshots() {
+        morphPageSnapshot = null
+        morphChromeSnapshot = null
+        morphBackgroundScale.snapTo(1f)
+        managePageBlurRadius.snapTo(0f)
+    }
+
+    fun startMorph(bounds: Rect) {
+        morphScope.launch {
+            morphAnimStarted = false
+            morphChromeCaptureToken++
+            // 先裁源卡快照（此时源卡还在原位，录到的是它的真实画面）
+            morphCardSnapshot = captureCardSnapshot(bounds.left, bounds.top, bounds.width, bounds.height)
+            // 浮层已在组合（首帧以卡态上屏 + 卡片快照盖住源卡）；冻页 → 放行
+            freezePageAndStartMorph()
+            launch { morphBackgroundScale.animateTo(MORPH_BACKGROUND_SHRINK, tween(560, easing = FastOutSlowInEasing)) }
+            launch { managePageBlurRadius.animateTo(5f, tween(560, easing = FastOutSlowInEasing)) }
+            launch { miniPlayerMorphOffsetY.animateTo(miniPlayerMorphTargetPx, tween(560, easing = FastOutSlowInEasing)) }
+        }
+    }
     fun closeMorph() {
         morphScope.launch {
-            morphBgScale.animateTo(1f, tween(560, easing = FastOutSlowInEasing))
+            morphBackgroundScale.animateTo(1f, tween(560, easing = FastOutSlowInEasing))
         }
         morphScope.launch {
-            morphBgBlur.animateTo(0f, tween(560, easing = FastOutSlowInEasing))
+            managePageBlurRadius.animateTo(0f, tween(560, easing = FastOutSlowInEasing))
+        }
+        morphScope.launch {
+            miniPlayerMorphOffsetY.animateTo(0f, tween(350, easing = FastOutSlowInEasing))
         }
     }
     fun closePlaylistMorph() = closeMorph()
     fun closeHistoryMorph() = closeMorph()
-    fun startMorph() {
-        morphScope.launch {
-            withFrameNanos { }
-            withFrameNanos { }
-            playlistMorphStarted.value = true
-            launch { morphBgScale.animateTo(MORPH_BACKGROUND_SHRINK, tween(560, easing = FastOutSlowInEasing)) }
-            launch { morphBgBlur.animateTo(5f, tween(560, easing = FastOutSlowInEasing)) }
-        }
-    }
-    // 编辑态 / 一镜到底期间隐藏底栏与 mini 播放器
-    val hideBottomUi = (isMineTabNow && mineWidgetEditing) || playlistMorphTarget != null || historyMorphOpen || favoritesMorphOpen
+    fun closeFavoritesMorph() = closeMorph()
+    // 编辑态隐藏底栏与 mini 播放器（走 dock 曲线）。
+    // 一镜到底**不**走这里：底栏 + mini 被 chrome 层一起冻进快照随背景缩放，
+    // 真 mini 另走 miniPlayerMorphOffsetY 下沉（MGAide 同款）。
+    val hideBottomUi = isMineTabNow && mineWidgetEditing
+
+    // ── 搜索态退场动画（MGAide HomeScreen 2716-2776 同款）──
+    // 顶栏/页面退场透明度（官方 rememberGlassSearchBarAlpha）：进搜索时顶栏与内容一起淡出，
+    // 搜索浮层淡入 —— 这就是「联动」的来源，不接这个顶栏会纹丝不动。
+    val glassSearchBarAlpha = rememberGlassSearchBarAlpha(searchExpanded)
+    // 底栏 / mini 退场：照搬搜索浮层关闭钮那套官方双曲线
+    // ① 几何进度 tween(400, SearchModeEasing)：把 1 秒弹簧压进 400ms 的近临界阻尼解析解
+    // ② 模糊进度 tween(150, Linear)：进搜索立即起糊；出搜索延迟 100ms 再从糊到清
+    // 搜索态与编辑态合并成一个驱动布尔，两条路径共用同一组曲线与参数（MGAide 2026-11-24）。
+    val glassDockTransition = updateTransition(hideBottomUi || searchExpanded, label = "glassDock")
+    val glassDockProgress by glassDockTransition.animateFloat(
+        transitionSpec = { tween(durationMillis = 400, easing = SearchModeEasing) },
+        label = "glassDockProgress",
+    ) { if (it) 1f else 0f }
+    val glassDockBlurProgress by glassDockTransition.animateFloat(
+        transitionSpec = {
+            tween(
+                durationMillis = 150,
+                delayMillis = if (targetState) 0 else 100,
+                easing = LinearEasing,
+            )
+        },
+        label = "glassDockBlurProgress",
+    ) { if (it) 1f else 0f }
+    // 「已经完全收起来了」—— 用动画进度判定，收放动画本身照常播；
+    // 只有进度真跑完才把底栏 / mini 挪出命中区。
+    val bottomBarDockedAway by remember { derivedStateOf { glassDockProgress >= 0.999f } }
+    // 内容区上移进度：比淡出稍慢（220ms 缓出），让「滑走」看得出来
+    val glassContentShift by animateFloatAsState(
+        targetValue = if (searchExpanded) 1f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "glassContentShift",
+    )
 
     // 「我的」页编辑态常亮压暗（MGAide MineScreen editDim 同口径，2026-11-14 用户口径
     // 「只要处于编辑状态就一直压暗，即便小部件弹窗收了起来」；0.40 嫌太深，改淡一档到 0.20）。
@@ -370,21 +523,39 @@ fun HomeScreen(
 
     // 根 Box：MgListPage 与搜索浮层是兄弟节点，浮层盖在最上（MGAide 同款：zIndex 21f）
     Box(modifier = Modifier.fillMaxSize()) {
-    // 一镜到底期间实时页面按 0.9 居中缩 + 5px 模糊（MGAide MORPH_BACKGROUND_SHRINK 口径）
+    // 形变期间只对冻结的两张纹理（页面 + chrome）做 0.9 缩放和模糊，实时页面不画
+    //（MGAide 4163-4173 同款；MorphPageBackdrop 两边 MorphTransition.kt 同实现）
+    if (morphPageSnapshot != null) {
+        MorphPageBackdrop(
+            page = morphPageSnapshot,
+            chrome = morphChromeSnapshot,
+            shrink = { morphBackgroundScale.value },
+            blurPx = { managePageBlurRadius.value * density.density },
+            backgroundColor = rgbGradientPageBase(MiuixTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+    // 主内容盒：平时一帧都不录（零开销），写 token 才录一帧供卡片 / 整页截图回读；
+    // 整页冻结后本盒不再绘制也不再重录（MGAide 3404-3417 同款）
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                scaleX = morphBgScale.value
-                scaleY = morphBgScale.value
-            }
-            .then(
-                if (morphBgBlur.value > 0.01f) {
-                    Modifier.dockFadeBlur(progress = { 0f }, blurPx = { morphBgBlur.value }, scale = { 1f })
-                } else {
-                    Modifier
+            .onGloballyPositioned { coordinates ->
+                // morph 期间不更新原点，否则横屏 / 回弹时快照坐标会偏
+                if (!anyMorphPageOpen) {
+                    val winPosition = coordinates.positionInWindow()
+                    contentWindowOffsetX = winPosition.x
+                    contentWindowOffsetY = winPosition.y
                 }
-            ),
+            }
+            .drawWithContent {
+                val pageFrozen = morphPageSnapshot != null
+                if (!pageFrozen && mainLayerCaptureToken != mainLayerRecordedToken) {
+                    mainGraphicsLayer.record { this@drawWithContent.drawContent() }
+                    mainLayerRecordedToken = mainLayerCaptureToken
+                }
+                if (!pageFrozen) drawContent()
+            },
     ) {
     MgListPage(
         title = title,
@@ -394,6 +565,17 @@ fun HomeScreen(
         showLargeTitle = !isMineTab,
         enableBlur = true,
         hideBackButton = !isMineTab,
+        // 进搜索态：顶栏只让**自己的内容层**缩放 0.9 + 50px 模糊 + 淡出（小米官方新做法）。
+        // 挂 contentModifier 而不是整条顶栏：背景 band 不跟着缩放，否则像抽搐。
+        topBarContentModifier = Modifier.glassSearchBarTransition(searchExpanded) {
+            glassSearchBarAlpha.value
+        },
+        // 内容区退场：上移 40dp + 同步淡出。位移单独走 220ms 缓出，比 150ms 的淡出稍慢，
+        // 视觉上才是「往上滑走」而不是「原地消失」。
+        contentTransitionModifier = Modifier.graphicsLayer {
+            alpha = glassSearchBarAlpha.value
+            translationY = -40.dp.toPx() * glassContentShift
+        },
         titleCrossfadeKey = selectedTab,
         // 「我的」页小部件编辑态压暗（MGAide MineScreen editDim 同层级）：
         // 压暗层垫在 LazyColumn **之下**，只压页面底色；头像 / 胶囊 / 卡片网格 / 顶栏 /
@@ -485,7 +667,21 @@ fun HomeScreen(
                 }
             }
         },
+        // 页面 chrome（底栏 + mini）：整页冻结快照要求它跟内容一起被录进去，挂一层按需录制
+        //（写 token 才录一帧），形变期间同样不再绘制（MGAide 3874-3885 同款）。
+        // 真 mini 的 morph 下沉（miniPlayerMorphOffsetY）在下面 mini 盒上。
         floatingBottomContent = { backdrop, bottomBlurColors ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        if (morphChromeCaptureToken != morphChromeRecordedToken) {
+                            morphChromeCaptureLayer.record { this@drawWithContent.drawContent() }
+                            morphChromeRecordedToken = morphChromeCaptureToken
+                        }
+                        if (morphPageSnapshot == null) drawContent()
+                    },
+            ) {
             // ── 底栏 + mini 播放器（MGAide HomeScreen 4627 同口径：三形态）──
             //  · 手机竖屏：MgBottomBar 竖屏底栏 + 独立 mini
             //  · 手机横屏：MgLandscapeBottomBar（底栏 + mini + 搜索合一）
@@ -498,6 +694,10 @@ fun HomeScreen(
                     phoneLandscape = true,
                     showNavigation = !hideBottomUi,
                     hasSong = currentSong != null,
+                    // 横屏退场与竖屏 mini / 底栏同一条曲线（HomeBottomControls 内部转给 dockFadeBlur）
+                    dockProgress = { glassDockProgress },
+                    dockBlurPx = { 50f * glassDockBlurProgress },
+                    dockScale = { 1f - 0.28f * glassDockProgress },
                     items = landscapeBottomItems(),
                     selectedId = selectedTab,
                     onSelect = { viewModel.setSelectedBottomTabIndex(it) },
@@ -530,43 +730,58 @@ fun HomeScreen(
             } else {
                 // ── 大屏 / 手机竖屏：竖屏底栏（大屏隐藏）+ 独立 mini ──
                 if (showPortraitBar) {
+                    // 底栏常驻组合，退场由 dockFadeBlur 驱动（MGAide 4100-4106 同款）：
+                    // 400ms SearchModeEasing 几何 + 150ms 线性模糊 + 缩到 0.72 + 淡出。
+                    // 进度跑满才把命中区挪出屏幕（不能在起步时就挪，否则看不到退场过程）。
+                    // 与搜索态 / 编辑态同一条曲线，不再是 AnimatedVisibility 的 220ms 淡入淡出。
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .offset { IntOffset(0, if (bottomBarDockedAway) 4000 else 0) }
+                            .dockFadeBlur(
+                                progress = { glassDockProgress },
+                                blurPx = { 50f * glassDockBlurProgress },
+                                scale = { 1f - 0.28f * glassDockProgress },
+                                originY = 1f,
+                            ),
                     ) {
-                        AnimatedVisibility(
-                            visible = !hideBottomUi,
-                            enter = fadeIn(tween(220)),
-                            exit = fadeOut(tween(220)),
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                        ) {
-                            // 竖屏底栏走 HomeBottomNavigationBar（MGAide 同口径）：搜索入口是
-                            // 胶囊右侧那颗 trailingAction。VibeMus 没有 HorizontalPager，
-                            // selectedPosition 直接给 selectedId 的浮点值（与 MgBottomBar
-                            // 内部兜底一致）—— 指示器过渡由内部对 selectedId 的 spring 负责。
-                            HomeBottomNavigationBar(
-                                showNavigation = true,
-                                items = portraitBottomItems(),
-                                selectedId = selectedTab,
-                                selectedPosition = { selectedTab.toFloat() },
-                                onSelect = { viewModel.setSelectedBottomTabIndex(it) },
-                                onSearch = { searchExpanded = true },
-                                onHeightChange = { bottomBarHeight = it },
-                                backdrop = backdrop,
-                                blurColors = bottomBlurColors,
-                                navigationModifier = { Modifier.fillMaxWidth() },
-                            )
-                        }
+                        // 竖屏底栏走 HomeBottomNavigationBar（MGAide 同口径）：搜索入口是
+                        // 胶囊右侧那颗 trailingAction。VibeMus 没有 HorizontalPager，
+                        // selectedPosition 直接给 selectedId 的浮点值（与 MgBottomBar
+                        // 内部兜底一致）—— 指示器过渡由内部对 selectedId 的 spring 负责。
+                        HomeBottomNavigationBar(
+                            showNavigation = true,
+                            items = portraitBottomItems(),
+                            selectedId = selectedTab,
+                            selectedPosition = { selectedTab.toFloat() },
+                            onSelect = { viewModel.setSelectedBottomTabIndex(it) },
+                            onSearch = { searchExpanded = true },
+                            onHeightChange = { bottomBarHeight = it },
+                            backdrop = backdrop,
+                            blurColors = bottomBlurColors,
+                            navigationModifier = { Modifier.fillMaxWidth() },
+                        )
                     }
                 }
 
                 // mini 播放器（底栏上方，常驻）。大屏限宽 480dp 居中（MGAide 4656-4659 同口径）。
-                AnimatedVisibility(
-                    visible = !hideBottomUi,
-                    enter = fadeIn(tween(220)),
-                    exit = fadeOut(tween(220)),
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                // 退场与底栏同一条 dock 曲线（MGAide 4675-4680）；缩放原点在卡片下沿。
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset {
+                            IntOffset(
+                                0,
+                                (if (bottomBarDockedAway) 4000 else 0) + miniPlayerMorphOffsetY.value.roundToInt(),
+                            )
+                        }
+                        .dockFadeBlur(
+                            progress = { glassDockProgress.coerceIn(0f, 1f) },
+                            blurPx = { 50f * glassDockBlurProgress.coerceIn(0f, 1f) },
+                            scale = { 1f - 0.28f * glassDockProgress.coerceIn(0f, 1f) },
+                            originY = 1f,
+                        ),
                 ) {
                     val railInset = com.sennagiapp.mgaide.ui.home.LocalRailContentInset.current
                     Box(
@@ -604,6 +819,7 @@ fun HomeScreen(
                     }
                 }
             }
+            } // chrome 录制盒
         },
     ) {
         when (selectedTab) {
@@ -647,7 +863,9 @@ fun HomeScreen(
                 onInsertSlotInfo = { mineInsertSlot = it },
                 onAddSlotBounds = { mineAddSlotBounds = it },
                 pendingRevealId = minePendingRevealId,
-                morphingPlaylistId = playlistMorphTarget?.id,
+                // 源卡隐藏键：三张可进入的卡都要在冻结快照前原位 alpha 0（MGAide 2026-11-28 口径：
+                // 返回时露出原位卡片的根因就是只隐藏了歌单那一张）
+                mineMorphWidgetId = mineMorphWidgetId,
                 onOpenPlaylist = { playlist, bounds ->
                     val b = bounds() 
                     if (b == Rect.Zero) {
@@ -655,9 +873,7 @@ fun HomeScreen(
                     } else {
                         playlistMorphBounds = b
                         playlistMorphTarget = playlist
-                        playlistMorphStarted.value = false
-                        // 源卡随浮层上屏后已隐藏：等画完再冻结整页快照，然后放行形变 + 背景缩放
-                        startMorph()
+                        startMorph(b)
                     }
                 },
                 onOpenHistory = { bounds ->
@@ -667,8 +883,7 @@ fun HomeScreen(
                     } else {
                         historyMorphBounds = b
                         historyMorphOpen = true
-                        playlistMorphStarted.value = false
-                        startMorph()
+                        startMorph(b)
                     }
                 },
                 onOpenFavorites = { bounds ->
@@ -678,8 +893,7 @@ fun HomeScreen(
                     } else {
                         favoritesMorphBounds = b
                         favoritesMorphOpen = true
-                        playlistMorphStarted.value = false
-                        startMorph()
+                        startMorph(b)
                     }
                 },
                 onOpenLibrary = { viewModel.setSelectedBottomTabIndex(TAB_LIBRARY) },
@@ -907,12 +1121,12 @@ fun HomeScreen(
         val config = LocalConfiguration.current
         val scrim = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.32f)
         val pageBg = MiuixTheme.colorScheme.surface
-        // 快照层暂不录制（VibeMus 没有整页 GraphicsLayer 宿主）：MorphPageShell 在 cardSnapshot == null 时
-        // 直接从卡片矩形展开内容层，仍是卡片 → 全屏的连续形变。
-        CompositionLocalProvider(LocalMorphPageStarted provides playlistMorphStarted.value) {
+        // 卡片快照（MGAide captureCardSnapshot）：打开时从主内容层裁下源卡那块，浮层首帧
+        // 用它盖在源卡上 —— 源卡隐藏那一帧才不会空洞。
+        CompositionLocalProvider(LocalMorphPageStarted provides morphAnimStarted) {
             MorphPageShell(
                 cardBounds = morphBounds,
-                cardSnapshot = null,
+                cardSnapshot = morphCardSnapshot,
                 screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
                 screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
                 screenCornerRadius = with(density) { 36.dp.toPx() },
@@ -924,6 +1138,8 @@ fun HomeScreen(
                 onBack = {
                     playlistMorphTarget = null
                     playlistMorphBounds = null
+                    morphCardSnapshot = null
+                    morphScope.launch { clearPageSnapshots() }
                 },
                 modifier = Modifier.fillMaxSize().zIndex(40f),
             ) { _, _, onPageBack ->
@@ -945,10 +1161,10 @@ fun HomeScreen(
         val config = LocalConfiguration.current
         val scrim = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.32f)
         val pageBg = MiuixTheme.colorScheme.surface
-        CompositionLocalProvider(LocalMorphPageStarted provides playlistMorphStarted.value) {
+        CompositionLocalProvider(LocalMorphPageStarted provides morphAnimStarted) {
             MorphPageShell(
                 cardBounds = historyBoundsNow,
-                cardSnapshot = null,
+                cardSnapshot = morphCardSnapshot,
                 screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
                 screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
                 screenCornerRadius = with(density) { 36.dp.toPx() },
@@ -960,6 +1176,8 @@ fun HomeScreen(
                 onBack = {
                     historyMorphOpen = false
                     historyMorphBounds = null
+                    morphCardSnapshot = null
+                    morphScope.launch { clearPageSnapshots() }
                 },
                 modifier = Modifier.fillMaxSize().zIndex(40f),
             ) { _, _, onPageBack ->
@@ -978,10 +1196,10 @@ fun HomeScreen(
         val config = LocalConfiguration.current
         val scrim = MiuixTheme.colorScheme.onBackground.copy(alpha = 0.32f)
         val pageBg = MiuixTheme.colorScheme.surface
-        CompositionLocalProvider(LocalMorphPageStarted provides playlistMorphStarted.value) {
+        CompositionLocalProvider(LocalMorphPageStarted provides morphAnimStarted) {
             MorphPageShell(
                 cardBounds = favoritesBoundsNow,
-                cardSnapshot = null,
+                cardSnapshot = morphCardSnapshot,
                 screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
                 screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
                 screenCornerRadius = with(density) { 36.dp.toPx() },
@@ -993,6 +1211,8 @@ fun HomeScreen(
                 onBack = {
                     favoritesMorphOpen = false
                     favoritesMorphBounds = null
+                    morphCardSnapshot = null
+                    morphScope.launch { clearPageSnapshots() }
                 },
                 modifier = Modifier.fillMaxSize().zIndex(40f),
             ) { _, _, onPageBack ->

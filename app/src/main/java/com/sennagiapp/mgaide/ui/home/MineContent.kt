@@ -143,8 +143,6 @@ internal fun LazyListScope.mineContent(
     onAddSlotBounds: (Rect?) -> Unit = {},
     /** 正在等飞行卡落地的新卡 id：落地那一帧才显形。 */
     pendingRevealId: String? = null,
-    /** 一镜到底正在打开的歌单 id：那张卡原位 alpha 0 占位（MGAide MineHiddenWhileMorphing 同口径）。 */
-    morphingPlaylistId: String? = null,
     /** 打开歌单详情；[bounds] 取卡片窗口矩形（一镜到底起点），返回 Rect.Zero 时走普通推入。 */
     onOpenPlaylist: (playlist: com.sennagiapp.mgaide.data.mine.MinePlaylist, bounds: () -> Rect) -> Unit = { _, _ -> },
     /** 打开听歌记录页；[bounds] 取卡片窗口矩形（一镜到底起点），返回 Rect.Zero 时走普通推入。 */
@@ -154,6 +152,12 @@ internal fun LazyListScope.mineContent(
     onOpenLibrary: () -> Unit,
     /** 拖动光晕状态：由页面层持有，网格只写光心 / 半径 / 卡矩形，绘制在页面层（MGAide 同款）。 */
     dragGlow: MineDragGlowState? = null,
+    /**
+     * 正在 morph 的源卡 id：那张卡原位 alpha 0 占位（MGAide mineMorphWidget 同口径）。
+     * 必须在**冻结整页快照之前**生效，快照里才不留原位卡片 —— 预测性返回时看到的
+     * 背景就是这张快照，有残影就会露出原卡（2026-11-28 用户反馈）。
+     */
+    mineMorphWidgetId: String? = null,
 ) {
     // ── 头部：头像 / 昵称（MGAide MineScreen 头像区同款） ──
     item(key = "mine_header") {
@@ -183,12 +187,15 @@ internal fun LazyListScope.mineContent(
          */
         fun cardFor(id: String, open: (bounds: () -> Rect) -> Unit): (@Composable () -> Unit)? {
             val base = mineWidgetBaseId(id)
+            // 正在 morph 的源卡原位 alpha 0 占位（三张可进入的卡 + 歌单卡都按 id 匹配）
+            val isMorphSource = mineMorphWidgetId != null && (mineMorphWidgetId == base || mineMorphWidgetId == id)
+            fun hide(c: @Composable () -> Unit): @Composable () -> Unit = { MineHiddenWhileMorphing(hidden = isMorphSource) { c() } }
             return when {
                 base == "history" -> {
-                    { MineHistoryWidgetCard(todayListenHours = todayListenHours, todayHourMinutes = todayHourMinutes, onOpen = open) }
+                    hide { MineHistoryWidgetCard(todayListenHours = todayListenHours, todayHourMinutes = todayHourMinutes, onOpen = open) }
                 }
                 base == "favorites" -> {
-                    {
+                    hide {
                         MineFavoritesWidgetCard(
                             favoritesList = favorites,
                             fallbackCovers = library.mapNotNull { it.cover?.takeIf { c -> c.isNotBlank() } },
@@ -219,10 +226,8 @@ internal fun LazyListScope.mineContent(
                 base == "exchange" -> { { MineExchangeActionWidgetCard(onOpen = open) } }
                 isMinePlaylistId(base) -> {
                     val pl = playlists.firstOrNull { it.id == base } ?: return null
-                    {
-                        MineHiddenWhileMorphing(hidden = morphingPlaylistId == pl.id) {
-                            MineFavoritesWidgetCard(favoritesList = pl.songs, fallbackCovers = emptyList(), title = pl.name, onOpen = open)
-                        }
+                    hide {
+                        MineFavoritesWidgetCard(favoritesList = pl.songs, fallbackCovers = emptyList(), title = pl.name, onOpen = open)
                     }
                 }
                 else -> null
@@ -246,6 +251,8 @@ internal fun LazyListScope.mineContent(
             onAddSlotBounds = onAddSlotBounds,
             pendingRevealId = pendingRevealId,
             dragGlow = dragGlow,
+            mineMorphWidgetId = mineMorphWidgetId,
+            tabKey = selectedTab,
             onOpenCard = { id, bounds ->
                 val base = mineWidgetBaseId(id)
                 when {
@@ -286,6 +293,10 @@ private fun MineTabWidgets(
     pendingRevealId: String?,
     onOpenCard: (id: String, bounds: () -> Rect) -> Unit,
     dragGlow: MineDragGlowState? = null,
+    /** 当前分区 key（"custom" 主页 / "audio" 音频 …），决定删除规则（MGAide 2026-12-15 口径）。 */
+    tabKey: String = "",
+    /** 正在 morph 的源卡 id：那张卡原位 alpha 0 占位（在冻结快照前生效）。 */
+    mineMorphWidgetId: String? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -316,7 +327,11 @@ private fun MineTabWidgets(
     SideEffect { if (tabWasEmpty != cells.isEmpty()) tabWasEmpty = cells.isEmpty() }
 
     var pendingRemoveId by remember { mutableStateOf<String?>(null) }
+    // 这次删除是否为「彻底删除歌单」（音频分区歌单规则）——决定弹窗文案与炸完后是否删歌单本体
+    var pendingRemoveIsPlaylistDelete by remember { mutableStateOf(false) }
     var burstRemoveId by remember { mutableStateOf<String?>(null) }
+    // 炸完后要彻底删除的歌单基础 id（非歌单移除时为 null）
+    var burstDeletesPlaylistId by remember { mutableStateOf<String?>(null) }
     // 「添加到组件」落点：空表时报加号格；非空时按首格 + 网格规格推「可视区最左上整行行首」
     var addSlotBounds by remember { mutableStateOf<Rect?>(null) }
     var firstCellBounds by remember { mutableStateOf<Rect?>(null) }
@@ -332,12 +347,20 @@ private fun MineTabWidgets(
     MineWidgetRemoveDialog(
         show = pendingRemoveId != null && pendingEntry != null,
         widgetTitle = pendingEntry?.displayTitle.orEmpty(),
-        deletePlaylist = pendingEntry?.isDeletablePlaylist == true,
-        onDismissRequest = { pendingRemoveId = null },
+        // 歌单规则下的删除 → 「删除歌单」文案（不可恢复）；
+        // 主页对歌单的移除仍是「移除小部件」（MGAide 2026-12-15 口径）
+        deletePlaylist = pendingRemoveIsPlaylistDelete,
+        onDismissRequest = {
+            pendingRemoveId = null
+            pendingRemoveIsPlaylistDelete = false
+        },
         onConfirm = {
             val id = pendingRemoveId ?: return@MineWidgetRemoveDialog
+            val isPlaylistDelete = pendingRemoveIsPlaylistDelete
             pendingRemoveId = null
+            pendingRemoveIsPlaylistDelete = false
             WidgetRemoveSound.play(context)
+            burstDeletesPlaylistId = if (isPlaylistDelete) mineWidgetBaseId(id) else null
             burstRemoveId = id
         },
     )
@@ -389,6 +412,15 @@ private fun MineTabWidgets(
                 }
                 addSlotBounds = insertSlotInfo?.second ?: first
             }
+            // 删除规则（MGAide MineScreen 4515-4582 同口径，2026-12-15）：
+            // · 主页（custom）：除不可删项外全部可「移除小部件」，歌单也只移除、不删歌单本体；
+            // · 音频分区（audio）：**只有歌单能删**，且是「彻底删除歌单」（从本地库删掉），
+            //   听歌记录 / 我的收藏等非歌单条目不给红点、也不接删除回调；
+            // · 其它分区：编辑态只用来拖动排序，不可删。
+            // VibeMus 没有 mineTabBarHidden（tab 栏常显），歌单规则 = 当前在音频分区。
+            val playlistRuleActive = tabKey == "audio"
+            val customRemoveActive = tabKey == "custom"
+            val removeAllowedHere = playlistRuleActive || customRemoveActive
             MineAdaptiveWidgetGrid(
                 // ⚠️ 口径与 MGAide 一致：传**不含**左右边距的可用宽（网格内部自己 padding 20dp，
                 // 再把边距加回去算列数）。之前误传整行宽 maxWidth，列宽/间距/inset 全按多 40dp 算，
@@ -401,9 +433,27 @@ private fun MineTabWidgets(
                 layoutRevision = 0,
                 cellIds = ids,
                 editing = editing,
-                allowRemove = true,
-                onRemoveCell = { id -> pendingRemoveId = id },
-                canRemoveCell = { id -> mineWidgetUndeletableIds.contains(mineWidgetBaseId(id)).not() },
+                allowRemove = removeAllowedHere,
+                onRemoveCell = { id ->
+                    // 双保险：红点按 canRemoveCell 隐了，这里再拦一次非本分区可删项
+                    val base = mineWidgetBaseId(id)
+                    val isPlaylist = isMinePlaylistId(base)
+                    val playlistDelete = playlistRuleActive && isPlaylist
+                    val customRemove = customRemoveActive &&
+                        !mineWidgetUndeletableIds.contains(base)
+                    if (playlistDelete || customRemove) {
+                        pendingRemoveId = id
+                        pendingRemoveIsPlaylistDelete = playlistDelete
+                    }
+                },
+                canRemoveCell = { id ->
+                    val base = mineWidgetBaseId(id)
+                    val isPlaylist = isMinePlaylistId(base)
+                    val playlistDelete = playlistRuleActive && isPlaylist
+                    val customRemove = customRemoveActive &&
+                        !mineWidgetUndeletableIds.contains(base)
+                    playlistDelete || customRemove
+                },
                 pressResetKey = widgetTapTick,
                 pressGate = pressGate,
                 burstRemoveId = burstRemoveId,
@@ -411,8 +461,11 @@ private fun MineTabWidgets(
                     val id = burstRemoveId ?: return@MineAdaptiveWidgetGrid
                     burstRemoveId = null
                     onWriteIds(ids - id)
-                    val base = mineWidgetBaseId(id)
-                    if (isMinePlaylistId(base)) onDeletePlaylist(base)
+                    // 音频分区对歌单的删除是「彻底删除歌单」：除从网格清单去掉，
+                    // 还要把歌单本体从本地库删掉（MGAide 2026-12-15）。主页移除不动歌单。
+                    val base = burstDeletesPlaylistId
+                    burstDeletesPlaylistId = null
+                    if (base != null && isMinePlaylistId(base)) onDeletePlaylist(base)
                 },
                 onFirstCellBounds = { firstCellBounds = it },
                 onGridBounds = {},

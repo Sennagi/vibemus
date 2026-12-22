@@ -168,7 +168,9 @@ internal fun GlassSearchOverlay(
     )
     val colors = MiuixTheme.colorScheme
     // 背景色：挂在 HomeScreen 根 Box 上，不铺底色会看到底下内容透出来。alpha 跟 progress 同步。
-    val pageBg = colors.surface
+    // 用页面同一条 surface 渐变（与子页面 / 工具页一致，MGAide 同款），alpha 跟 progress 同步：
+    // 动画第一帧是透明的，随搜索框落下一起铺满，不会在开头闪一块实色。
+    val pageBg = com.sennagiapp.mgaide.ui.theme.rgbGradientPageBase(colors.surface)
     Box(
         modifier = modifier.fillMaxSize(),
     ) {

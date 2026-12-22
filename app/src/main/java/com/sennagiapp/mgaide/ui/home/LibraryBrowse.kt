@@ -1,6 +1,7 @@
 package com.sennagiapp.mgaide.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -160,35 +161,53 @@ internal fun LazyListScope.libraryBrowseContent(
     }
 }
 
-/** 区块标题：左侧 title4 Medium，右侧 chevron，整行可点进二级页。 */
+/**
+ * 区块标题（MGAide `AudioSectionTitle` 同口径，2026-12-22 用户「点击专辑、艺术家时不要整行
+ * 触发按压反馈，仅右侧小箭头即可」）：
+ * · 标题文字**不可点**、整行没有按压反馈 —— 规格 Melox `HomeSectionTitle`
+ *   （start 28 / top 2 / end 16 / bottom 10，title4 Medium）；
+ * · 右侧 chevron 做成 40dp 圆钮，只有它带 miuix 按压反馈（圆形蒙层）并响应点击，
+ *   与 MGAide 随机推荐标题行那颗「换一批」同一种做法。
+ */
 @Composable
 private fun BrowseSectionTitle(title: String, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = MiuixIndication(MiuixTheme.colorScheme.onBackground),
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(start = 28.dp, top = 6.dp, end = 20.dp, bottom = 12.dp),
+            .padding(start = 28.dp, top = 2.dp, end = 16.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = title,
             style = MiuixTheme.textStyles.title4,
             fontWeight = FontWeight.Medium,
-            color = MiuixTheme.colorScheme.onSurface,
+            color = MiuixTheme.colorScheme.onBackground,
             modifier = Modifier.weight(1f),
         )
-        Icon(
-            imageVector = MgaideIcons.ChevronForward,
-            contentDescription = null,
-            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-            modifier = Modifier.size(20.dp),
-        )
+        val interaction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .pressable(
+                    interactionSource = interaction,
+                    indication = MiuixIndication(MiuixTheme.colorScheme.onBackground),
+                )
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = MgaideIcons.ChevronForward,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 
