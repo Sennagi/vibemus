@@ -87,6 +87,19 @@ internal fun SettingsPermissionsScreen(onBack: () -> Unit) {
     fun resolveOverlayGranted(): Boolean {
         return Settings.canDrawOverlays(context)
     }
+    // 媒体读取（音视频）：本地曲库扫描的核心权限。Android 13+ 是 READ_MEDIA_AUDIO，
+    // 12L 及以下对应 READ_EXTERNAL_STORAGE（Manifest 已声明，maxSdkVersion=32）。
+    // 2026-12-22 用户「现在权限申请里其实并没有音视频查看权限，是我手动授权才有的」：
+    // 此前只在 Manifest 声明、从未运行时申请，权限页也没有这一项。
+    fun mediaPermissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    fun resolveMediaGranted(): Boolean =
+        mediaPermissions().all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+    var mediaGranted by remember { mutableStateOf(resolveMediaGranted()) }
     var notificationsEnabled by remember { mutableStateOf(resolveNotificationsEnabled()) }
     var notificationPermissionGranted by remember { mutableStateOf(resolveNotificationPermissionGranted()) }
     var bluetoothGranted by remember { mutableStateOf(resolveBluetoothGranted()) }
@@ -94,6 +107,7 @@ internal fun SettingsPermissionsScreen(onBack: () -> Unit) {
     var overlayGranted by remember { mutableStateOf(resolveOverlayGranted()) }
     val permissionLauncher =
         rememberLauncherForActivityResult(contract = ActivityResultContracts.RequestMultiplePermissions()) {
+            mediaGranted = resolveMediaGranted()
             notificationPermissionGranted = resolveNotificationPermissionGranted()
             notificationsEnabled = resolveNotificationsEnabled()
             bluetoothGranted = resolveBluetoothGranted()
@@ -103,6 +117,7 @@ internal fun SettingsPermissionsScreen(onBack: () -> Unit) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                mediaGranted = resolveMediaGranted()
                 notificationPermissionGranted = resolveNotificationPermissionGranted()
                 notificationsEnabled = resolveNotificationsEnabled()
                             bluetoothGranted = resolveBluetoothGranted()
@@ -118,6 +133,53 @@ internal fun SettingsPermissionsScreen(onBack: () -> Unit) {
         title = tr("权限", ja = "権限", en = "Permissions", hk = "權限"),
         onBack = onBack
     ) {
+        item {
+            Card(
+                colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),
+                cornerRadius = 20.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tr("媒体读取权限", ja = "メディア読み取り権限", en = "Media access", hk = "媒體讀取權限"),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = tr("用于扫描本地音乐（音视频文件）", ja = "ローカル音楽（音声・動画ファイル）のスキャンに使用します", en = "Used to scan local music (audio and video files)", hk = "用於掃描本地音樂（音視頻文件）"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp
+                        )
+                    }
+                    Switch(
+                        checked = mediaGranted,
+                        onCheckedChange = { next ->
+                            if (next) {
+                                if (!mediaGranted) {
+                                    permissionLauncher.launch(mediaPermissions())
+                                }
+                            } else {
+                                // 运行时权限不能由 App 自行撤销，只能去系统设置里关
+                                openAppDetails()
+                            }
+                        }
+                    )
+                }
+            }
+        }
         item {
             Card(
                 colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer),

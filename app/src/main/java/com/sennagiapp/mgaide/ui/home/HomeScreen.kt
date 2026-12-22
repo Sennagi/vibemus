@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -368,9 +369,10 @@ fun HomeScreen(
         enableBlur = true,
         hideBackButton = !isMineTab,
         titleCrossfadeKey = selectedTab,
-        // 「我的」页小部件编辑态压暗：盖在列表内容上，顶栏 / 完成胶囊 / 编辑底栏不被压暗
-        //（它们在更高层级）。只压页面底色 + 头图 + 卡片网格，与 MGAide 同口径。
-        contentOverlay = {
+        // 「我的」页小部件编辑态压暗（MGAide MineScreen editDim 同层级）：
+        // 压暗层垫在 LazyColumn **之下**，只压页面底色；头像 / 胶囊 / 卡片网格 / 顶栏 /
+        // 完成胶囊都画在它上面，颜色不变。MGAide 里它是背景盒中 LazyColumn 的前一个兄弟节点。
+        contentUnderlay = {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -579,6 +581,7 @@ fun HomeScreen(
                 onPlay = { item -> viewModel.playMusic(item, displayedLibrary) },
                 onLongClick = { item -> actionSheetTrigger.value = item },
                 onMoreClick = { item -> actionSheetTrigger.value = item },
+                onRescan = { viewModel.scanLibrary(force = true) },
             )
             TAB_BROWSE -> libraryBrowseContent(
                 albums = albums,
@@ -654,6 +657,7 @@ fun HomeScreen(
                 onLongClick = { item -> actionSheetTrigger.value = item },
                 onRefresh = { homeRandomSeed.intValue++ },
                 onCustomize = { sectionSheetOpen = true },
+                onRescan = { viewModel.scanLibrary(force = true) },
             )
         }
     }
@@ -1009,6 +1013,7 @@ private fun LazyListScope.homePageContent(
     onLongClick: (MusicItem) -> Unit,
     onRefresh: () -> Unit,
     onCustomize: () -> Unit,
+    onRescan: () -> Unit,
 ) {
     if (!loadedOnce && scanning) {
         item { EmptyHint(tr("正在扫描本地音乐…", ja = "ローカル楽曲をスキャン中…", en = "Scanning local music…", hk = "正在掃描本地音樂…")) }
@@ -1016,7 +1021,10 @@ private fun LazyListScope.homePageContent(
     }
     if (library.isEmpty()) {
         item {
-            EmptyHint(tr("没有找到本地音乐。请确认已授予媒体读取权限，且手机中存在音频文件。", ja = "ローカル楽曲が見つかりません。メディアの読み取り権限を許可し、音声ファイルが存在することを確認してください", en = "No local music found. Grant media access and make sure there are audio files on this device.", hk = "沒有找到本地音樂。請確認已授予媒體讀取權限，且手機中存在音頻文件。"))
+            LibraryEmptyHint(
+                text = tr("没有找到本地音乐。请确认手机中存在音频文件。", ja = "ローカル楽曲が見つかりません。音声ファイルが存在することを確認してください", en = "No local music found. Make sure there are audio files on this device.", hk = "沒有找到本地音樂。請確認手機中存在音頻文件。"),
+                onGranted = onRescan,
+            )
         }
         return
     }
@@ -1100,6 +1108,7 @@ private fun LazyListScope.libraryPageContent(
     onPlay: (MusicItem) -> Unit,
     onLongClick: (MusicItem) -> Unit,
     onMoreClick: (MusicItem) -> Unit,
+    onRescan: () -> Unit,
 ) {
     if (!loadedOnce && scanning) {
         item { EmptyHint(tr("正在扫描本地音乐…", ja = "ローカル楽曲をスキャン中…", en = "Scanning local music…", hk = "正在掃描本地音樂…")) }
@@ -1107,7 +1116,10 @@ private fun LazyListScope.libraryPageContent(
     }
     if (songs.isEmpty()) {
         item {
-            EmptyHint(tr("没有找到本地音乐。请确认已授予媒体读取权限，且手机中存在音频文件。", ja = "ローカル楽曲が見つかりません。メディアの読み取り権限を許可し、音声ファイルが存在することを確認してください", en = "No local music found. Grant media access and make sure there are audio files on this device.", hk = "沒有找到本地音樂。請確認已授予媒體讀取權限，且手機中存在音頻文件。"))
+            LibraryEmptyHint(
+                text = tr("没有找到本地音乐。请确认手机中存在音频文件。", ja = "ローカル楽曲が見つかりません。音声ファイルが存在することを確認してください", en = "No local music found. Make sure there are audio files on this device.", hk = "沒有找到本地音樂。請確認手機中存在音頻文件。"),
+                onGranted = onRescan,
+            )
         }
         return
     }
@@ -1143,6 +1155,57 @@ private fun EmptyHint(text: String) {
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
     )
+}
+
+/**
+ * 曲库为空时的提示 + 「授权读取本地音乐」按钮（2026-12-22）。
+ *
+ * 此前媒体读取权限只在 Manifest 声明、全 App 没有任何运行时申请入口 ——
+ * MGAide 的引导页申请的也只是通知 / 定位 / 蓝牙等在线权限，媒体权限同样要用户手动给。
+ * 本地播放器没有它就扫不出歌，所以空状态下直接给一颗按钮：点击即申请，授权后 [onGranted] 重扫。
+ * 已授权时只显示文案（此时为空是真的没有音频文件）。
+ */
+@Composable
+private fun LibraryEmptyHint(text: String, onGranted: () -> Unit) {
+    val context = LocalContext.current
+    fun mediaPermissions(): Array<String> =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(android.Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    fun granted(): Boolean = mediaPermissions().all {
+        androidx.core.content.ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    var hasPermission by remember { mutableStateOf(granted()) }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        hasPermission = granted()
+        if (hasPermission) onGranted()
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = if (hasPermission) text else tr(
+                "还没有读取本地音乐的权限，授权后才能扫描歌曲。",
+                ja = "ローカル音楽の読み取り権限がありません。許可すると楽曲をスキャンできます。",
+                en = "Media access is needed to scan local music.",
+                hk = "還沒有讀取本地音樂的權限，授權後才能掃描歌曲。",
+            ),
+            fontSize = 14.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        if (!hasPermission) {
+            top.yukonga.miuix.kmp.basic.TextButton(
+                text = tr("授权读取本地音乐", ja = "読み取りを許可", en = "Allow media access", hk = "授權讀取本地音樂"),
+                onClick = { launcher.launch(mediaPermissions()) },
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
+    }
 }
 
 private const val KEY_SORT_MODE = "library_sort_mode"

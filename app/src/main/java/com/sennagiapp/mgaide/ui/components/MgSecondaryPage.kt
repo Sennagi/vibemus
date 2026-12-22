@@ -11,6 +11,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -359,11 +360,21 @@ fun MgListPage(
     /**
      * 盖在列表内容之上、顶栏与悬浮底栏之下的覆盖层（2026-12-22）。
      *
-     * 用途：「我的」页小部件编辑态的背景压暗（MGAide MineScreen `editDim` 同口径）——
-     * 只压暗页面底色 + 头图 + 卡片网格，顶栏 / 编辑态的完成胶囊不跟着变暗。
      * 层级 1.5f：高于内容盒（1f），低于 floatingBottomContent（2f）。
+     * ⚠️ 它会压住列表里的所有内容（卡片 / 头像等），只适合「整体遮罩」；
+     * 「我的」页编辑态压暗**不要**用它（会把卡片网格一起压暗，与 MGAide 不符），
+     * 请改用 [contentUnderlay]。
      */
     contentOverlay: (@Composable () -> Unit)? = null,
+    /**
+     * 垫在列表内容**之下**、页面底色之上的衬层（2026-12-22）。
+     *
+     * 用途：「我的」页小部件编辑态的背景压暗（MGAide MineScreen `editDim` 同口径）——
+     * MGAide 的压暗层是 LazyColumn 的**前一个兄弟节点**，只盖「页面底色 + 头图」，
+     * 头像 / 顶栏 / 卡片面板 / 网格都画在它上面，颜色不变。
+     * 这里对应：层级 0.5f，低于内容盒（1f），高于 Scaffold 的 containerColor。
+     */
+    contentUnderlay: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -399,6 +410,7 @@ fun MgListPage(
             titleCrossfadeKey = titleCrossfadeKey,
             contentTransitionModifier = contentTransitionModifier,
             contentOverlay = contentOverlay,
+            contentUnderlay = contentUnderlay,
             content = content,
         )
     }
@@ -438,6 +450,7 @@ private fun MgListPageBody(
     titleCrossfadeKey: Any? = null,
     contentTransitionModifier: Modifier = Modifier,
     contentOverlay: (@Composable () -> Unit)? = null,
+    contentUnderlay: (@Composable () -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val navBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -732,6 +745,31 @@ private fun MgListPageBody(
                         .then(if (blurActive && backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                         .zIndex(1f)
                 ) {
+                    // 衬层：垫在 LazyColumn 之下、layerBackdrop 录制范围之内。
+                    //
+                    // 「我的」页编辑态压暗用它 —— 与 MGAide MineScreen 完全同构：
+                    // MGAide 的「我的」页是一个裸 Box，四个兄弟节点按声明顺序叠放：
+                    //   ① 底色 Box(background = containerColor)
+                    //   ② 头图 Image
+                    //   ③ 压暗层 (editDim × 0.20)
+                    //   ④ LazyColumn（头像 / 胶囊 / 卡片网格）← 画在压暗层之上，颜色不变
+                    //
+                    // ⚠️ 必须放在**内容盒内部**（layerBackdrop 挂载点的子树里），不能做成
+                    // 内容盒的兄弟节点：miuix 的 layerBackdrop 把内容盒包进独立 graphicsLayer
+                    // 录制，同一父 Box 内 zIndex 低于它的兄弟节点会被这个合成层盖住，
+                    // 真机实测 zIndex 0.5f 的纯色块完全不显示（关掉 enableBlur 才可见）。
+                    // 放进内容盒里之后，它与 LazyColumn 是同一 graphicsLayer 下的兄弟，
+                    // 声明顺序即层级，且顶栏模糊采到的也是压暗后的真实画面。
+                    if (contentUnderlay != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(backgroundColor),
+                        ) {
+                            contentUnderlay()
+                        }
+                    }
+
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
