@@ -356,6 +356,12 @@ fun HomeScreen(
     var morphCardSnapshot by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val mineMorphWidgetId: String? = if (morphCardSnapshot != null) mineMorphTargetId else null
     val morphScope = rememberCoroutineScope()
+    // 设置里的两个开关（MGAide HomeScreen 4256-4329 同口径，2026-12-22 用户「我的页这些小部件
+    // 展开/关闭没接入设置里的预测性返回开关」）：
+    //  · 一镜到底开关 → useMorphAnimation：关掉走滑入降级，不从卡片放大
+    //  · 预测性返回开关 → gestureEnabled：关掉退回 BackHandler，返回直接关闭、不跟手
+    val morphTransitionEnabled by com.sennagiapp.mgaide.ui.theme.rememberMorphTransitionEnabledState()
+    val predictiveBackEnabled by com.sennagiapp.mgaide.ui.theme.rememberPredictiveBackEnabledState()
     // 主内容层 / 卡片截图层（MGAide 同名；实时形变下 chrome 录制层与整页快照已不再使用）
     val mainGraphicsLayer = rememberGraphicsLayer()
     val morphCardCaptureLayer = rememberGraphicsLayer()
@@ -443,10 +449,12 @@ fun HomeScreen(
     fun closePlaylistMorph() = closeMorph()
     fun closeHistoryMorph() = closeMorph()
     fun closeFavoritesMorph() = closeMorph()
-    // 编辑态隐藏底栏与 mini 播放器（走 dock 曲线）。
-    // 一镜到底**不**走这里：底栏 + mini 现在随实时页面一起缩放模糊（MGAide 冻结快照的做法已停用），
-    // 真 mini 另走 miniPlayerMorphOffsetY 下沉（MGAide 同款）。
-    val hideBottomUi = isMineTabNow && mineWidgetEditing
+    // 编辑态 / 一镜到底都隐藏底栏与 mini 播放器（走同一条 dock 曲线）。
+    // 一镜到底期间底栏 + mini 不能留在实时缩放页里：缩放盒绕屏幕中心缩，离中心越远被抬得越多，
+    // mini 比底栏离中心远，看起来就是「mini 上移得比底栏更多」（2026-12-22 用户反馈）。
+    // 让它们跟搜索态 / 编辑态一样从 400ms 几何 + 150ms 模糊退场，不再有「谁上移更多」的对比。
+    // 之前试过绕底部中心缩放（transformOrigin 0.5f/1f），顶部内容会整体向下收，观感更不对，已回退。
+    val hideBottomUi = isMineTabNow && (mineWidgetEditing || anyMorphPageOpen)
 
     // ── 搜索态退场动画（MGAide HomeScreen 2716-2776 同款）──
     // 顶栏/页面退场透明度（官方 rememberGlassSearchBarAlpha）：进搜索时顶栏与内容一起淡出，
@@ -518,11 +526,6 @@ fun HomeScreen(
                 val s = morphBackgroundScale.value
                 scaleX = s
                 scaleY = s
-                // 绕**底部中心**缩放（2026-12-22 用户「mini 播放器还是上移了很多，比底栏的上升
-                // 距离更远」）：绕默认中心缩放时，底部元素会整体向屏幕中心收 —— 底栏和 mini
-                // 都会被「抬」上去一大截。改为绕底边缩放：底栏钉在原位不动，mini 只随自身高度
-                // 收 5%（约 12px），肉眼几乎不可见；整页缩放 + 模糊的观感不变。
-                transformOrigin = TransformOrigin(0.5f, 1f)
             }
             .dockFadeBlur(
                 progress = { 0f },
@@ -751,7 +754,7 @@ fun HomeScreen(
 
                 // mini 播放器（底栏上方，常驻）。大屏限宽 480dp 居中（MGAide 4656-4659 同口径）。
                 // 退场与底栏同一条 dock 曲线（MGAide 4675-4680）；缩放原点在卡片下沿。
-                // 一镜到底不单独下沉（2026-12-22 用户口径）：随整页缩放模糊即可。
+                // 一镜到底期间与底栏一起走这条曲线退场（2026-12-22）：不单独下沉，也不留在缩放盒里被抬上去。
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1107,6 +1110,8 @@ fun HomeScreen(
             MorphPageShell(
                 cardBounds = morphBounds,
                 cardSnapshot = morphCardSnapshot,
+                useMorphAnimation = morphTransitionEnabled,
+                gestureEnabled = predictiveBackEnabled,
                 screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
                 screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
                 screenCornerRadius = with(density) { 36.dp.toPx() },
@@ -1145,6 +1150,8 @@ fun HomeScreen(
             MorphPageShell(
                 cardBounds = historyBoundsNow,
                 cardSnapshot = morphCardSnapshot,
+                useMorphAnimation = morphTransitionEnabled,
+                gestureEnabled = predictiveBackEnabled,
                 screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
                 screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
                 screenCornerRadius = with(density) { 36.dp.toPx() },
@@ -1180,6 +1187,8 @@ fun HomeScreen(
             MorphPageShell(
                 cardBounds = favoritesBoundsNow,
                 cardSnapshot = morphCardSnapshot,
+                useMorphAnimation = morphTransitionEnabled,
+                gestureEnabled = predictiveBackEnabled,
                 screenWidth = with(density) { config.screenWidthDp.dp.toPx() },
                 screenHeight = with(density) { config.screenHeightDp.dp.toPx() },
                 screenCornerRadius = with(density) { 36.dp.toPx() },
