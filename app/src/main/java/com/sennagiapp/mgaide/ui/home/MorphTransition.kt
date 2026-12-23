@@ -818,6 +818,9 @@ fun Modifier.morphClip(morph: MorphTransition): Modifier = drawWithContent {
     }
 }
 
+/** 收回形变结束后浮层淡出的时长：短到不拖沓、长到能看出是交叉过渡。 */
+private const val MORPH_CLOSE_FADE_MILLIS = 160
+
 /**
  * 通用「小部件卡片 → 二级页」形变外壳：听歌记录 / 我的收藏 / 名片 / 打赏 共用这一份。
  *
@@ -843,9 +846,29 @@ internal fun MorphPageShell(
     /** 源控件的圆角（dp）与形状口径：必须与那个控件实际画的一致，否则形变每一帧都对不上。 */
     sourceCornerRadiusDp: Float = 20f,
     sourceCornerSquircle: Boolean = true,
+    /**
+     * 收回形变播完、浮层开始淡出的那一刻回调（2026-12-23 用户「复位时浮层直接硬切盖住不自然，
+     * 过渡层渐变淡出处理」）：调用方在这里让源卡重新显示，浮层再在它上面淡出，
+     * 两者交叉过渡，不再是「浮层一帧消失、源卡一帧出现」的硬切。
+     */
+    onCloseSettled: () -> Unit = {},
     modifier: Modifier = Modifier,
     content: @Composable (state: MorphAnimState, canvasSize: IntSize, onPageBack: () -> Unit) -> Unit,
 ) {
+    // 收尾淡出：形变回到源卡位置后，浮层整体 alpha 1 → 0，再真正移除
+    val currentOnBack by rememberUpdatedState(onBack)
+    val currentOnCloseSettled by rememberUpdatedState(onCloseSettled)
+    var closeFading by remember { mutableStateOf(false) }
+    val closeFadeAlpha = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(closeFading) {
+        if (!closeFading) return@LaunchedEffect
+        currentOnCloseSettled()
+        closeFadeAlpha.animateTo(
+            0f,
+            androidx.compose.animation.core.tween(MORPH_CLOSE_FADE_MILLIS, easing = androidx.compose.animation.core.LinearEasing),
+        )
+        currentOnBack()
+    }
     // 浮层实测尺寸优先：部分 20:9 机型 Configuration 高度与 edge-to-edge 真实高度有差，
     // 用配置值算终止裁切会在底部留一条缝（露出背后底栏）
     var realCanvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -908,7 +931,8 @@ internal fun MorphPageShell(
         interceptBack = interceptBack,
         morphStarted = morphStarted,
         onBackStart = onBackStart,
-        onBack = onBack,
+        // 不直接移除：先进入收尾淡出（见 closeFading）
+        onBack = { closeFading = true },
     )
 
     val s = morph.state.value
@@ -927,7 +951,7 @@ internal fun MorphPageShell(
                 val winOrigin = coordinates.positionInWindow()
                 if (winOrigin != containerOrigin) containerOrigin = winOrigin
             }
-            .graphicsLayer { alpha = if (snapshotPending) 0f else 1f }
+            .graphicsLayer { alpha = if (snapshotPending) 0f else closeFadeAlpha.value }
             .background(scrimColor.copy(alpha = s.bgAlpha))
             .pointerInput(Unit) { }
     ) {

@@ -381,7 +381,10 @@ fun HomeScreen(
         else -> null
     }
     var morphCardSnapshot by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    val mineMorphWidgetId: String? = if (morphCardSnapshot != null) mineMorphTargetId else null
+    // 收回形变已落位、浮层正在淡出：源卡提前现身，浮层在它上面淡出（交叉过渡，不硬切）
+    var morphCloseSettled by remember { mutableStateOf(false) }
+    val mineMorphWidgetId: String? =
+        if (morphCardSnapshot != null && !morphCloseSettled) mineMorphTargetId else null
     val morphScope = rememberCoroutineScope()
     // 设置里的两个开关（MGAide HomeScreen 4256-4329 同口径，2026-12-22 用户「我的页这些小部件
     // 展开/关闭没接入设置里的预测性返回开关」）：
@@ -402,6 +405,8 @@ fun HomeScreen(
     // 主内容盒在窗口里的偏移（卡片 bounds 是窗口坐标，截图时要减掉）
     var contentWindowOffsetX by remember { mutableFloatStateOf(0f) }
     var contentWindowOffsetY by remember { mutableFloatStateOf(0f) }
+    // 列表层相对主内容盒的左侧 inset（大屏侧栏让位；手机为 0）
+    val mainListStartInsetPx = with(density) { com.sennagiapp.mgaide.ui.home.LocalRailContentInset.current.toPx() }
 
     // mini 播放器一镜到底时的下沉位移（MGAide HomeScreen 945 / 1075 同款）：
     // 底栏在缩放盒里、随整页一起被压走；mini **留在缩放盒外**（见下方根 Box 下的 mini 节点），
@@ -420,7 +425,8 @@ fun HomeScreen(
             mainLayerCaptureToken++
             withFrameNanos { }
             withFrameNanos { }
-            val x = (left - contentWindowOffsetX).toInt().coerceAtLeast(0)
+            // 快照层录的是 LazyColumn（左侧让出侧栏 inset），原点要再右移 inset
+            val x = (left - contentWindowOffsetX - mainListStartInsetPx).toInt().coerceAtLeast(0)
             val y = (top - contentWindowOffsetY).toInt().coerceAtLeast(0)
             val w = width.toInt().coerceAtLeast(1)
                 .coerceAtMost((mainGraphicsLayer.size.width - x).coerceAtLeast(1))
@@ -461,6 +467,7 @@ fun HomeScreen(
     fun startMorph(bounds: Rect) {
         morphScope.launch {
             morphAnimStarted = false
+            morphCloseSettled = false
             // 先裁源卡快照（此时源卡还在原位，录到的是它的真实画面）
             morphCardSnapshot = captureCardSnapshot(bounds.left, bounds.top, bounds.width, bounds.height)
             // 浮层已在组合（首帧以卡态上屏 + 卡片快照盖住源卡）；放行
@@ -604,16 +611,11 @@ fun HomeScreen(
                     contentWindowOffsetX = winPosition.x
                     contentWindowOffsetY = winPosition.y
                 }
-            }
-            .drawWithContent {
-                // 实时形变（2026-12-22 用户口径「一镜到底改成实时，不靠截图」）：形变期间
-                // 实时页面照常绘制（只按需录一帧供卡片快照裁切），不再冻页、不画 MorphPageBackdrop。
-                if (mainLayerCaptureToken != mainLayerRecordedToken) {
-                    mainGraphicsLayer.record { this@drawWithContent.drawContent() }
-                    mainLayerRecordedToken = mainLayerCaptureToken
-                }
-                drawContent()
             },
+            // 卡片快照不在这里录（2026-12-23 用户「一镜到底展开时若上层有内容会一起捕捉进去，
+            // 只捕捉悬浮层以下的内容」）：这一层包含悬浮底栏 / 顶栏，录进去后快照里会带着
+            // 底栏的「我的」「音乐库」等，与实时底栏叠成重影。改到下方 contentDrawWith ——
+            // LazyColumn 自己那一层，悬浮层都画在它之上，录不进去。
     ) {
     MgListPage(
         title = title,
@@ -659,6 +661,12 @@ fun HomeScreen(
             val scope = this
             if (mineDragGlow.maskActive) {
                 mineGlowLayer.record { scope.drawContent() }
+            }
+            // 一镜到底卡片快照：只录列表内容（悬浮底栏 / 顶栏 / mini 都在这层之上，不会被录进去）。
+            // 平时不录，写 token 才录一帧（实时形变不冻页）。
+            if (mainLayerCaptureToken != mainLayerRecordedToken) {
+                mainGraphicsLayer.record { scope.drawContent() }
+                mainLayerRecordedToken = mainLayerCaptureToken
             }
             drawContent()
         },
@@ -1139,7 +1147,9 @@ fun HomeScreen(
                 sourceCornerRadiusDp = 24f,
                 sourceCornerSquircle = false,
                 onBackStart = { closePlaylistMorph() },
+                onCloseSettled = { morphCloseSettled = true },
                 onBack = {
+                    morphCloseSettled = false
                     playlistMorphTarget = null
                     playlistMorphBounds = null
                     morphCardSnapshot = null
@@ -1179,7 +1189,9 @@ fun HomeScreen(
                 sourceCornerRadiusDp = 20f,
                 sourceCornerSquircle = false,
                 onBackStart = { closeHistoryMorph() },
+                onCloseSettled = { morphCloseSettled = true },
                 onBack = {
+                    morphCloseSettled = false
                     historyMorphOpen = false
                     historyMorphBounds = null
                     morphCardSnapshot = null
@@ -1216,7 +1228,9 @@ fun HomeScreen(
                 sourceCornerRadiusDp = 20f,
                 sourceCornerSquircle = false,
                 onBackStart = { closeMorph() },
+                onCloseSettled = { morphCloseSettled = true },
                 onBack = {
+                    morphCloseSettled = false
                     favoritesMorphOpen = false
                     favoritesMorphBounds = null
                     morphCardSnapshot = null
