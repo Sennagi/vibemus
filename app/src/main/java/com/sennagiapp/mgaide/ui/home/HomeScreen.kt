@@ -116,6 +116,7 @@ import com.sennagiapp.mgaide.ui.theme.rgbGradientPageBase
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurDefaults
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
@@ -549,6 +550,16 @@ fun HomeScreen(
     val mineGlowMaskPaint = remember { Paint().apply { blendMode = BlendMode.DstIn } }
     val mineGlowCardPath = remember { Path() }
 
+    // 一镜到底期间 mini 的采样背板（见下方「一镜到底采样背板」包装盒）。
+    // 高级材质关闭时不建背板：mini 走 MiniPlayer 内建的实色路径，与平时关闭态一致。
+    val morphMiniBackdrop = if (com.sennagiapp.mgaide.ui.theme.LocalAdvancedMaterialEnabled.current) {
+        top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(
+            backgroundColor = rgbGradientPageBase(MiuixTheme.colorScheme.surface),
+        )
+    } else {
+        null
+    }
+
     // 根 Box：MgListPage 与搜索浮层是兄弟节点，浮层盖在最上（MGAide 同款：zIndex 21f）
     Box(modifier = Modifier.fillMaxSize()) {
     // ── 一镜到底实时背景形变（2026-12-22 用户口径「改成实时，不靠截图」）──
@@ -557,6 +568,16 @@ fun HomeScreen(
     // 模糊用 dockFadeBlur 无条件挂（它内部 blur <= 0.5 时直接 drawContent，零开销路径）：
     // 之前按 `managePageBlurRadius.value > 0.01f` 在组合期选 modifier，Animatable 起步那一帧
     // 还是 0、走的是空 Modifier 分支，之后动画值变了却不一定重组成有模糊的那支（2026-12-22 用户「实时的确实不错，不过没有模糊」）。
+    // ── 一镜到底采样背板（2026-12-23 用户「进入小组件二级页的 mini 没有阴影没有模糊、描边也和外面不一样」）──
+    // 之前形变期间直接给 mini 置空采样源，MiniPlayer 走的是低版本降级分支（实色 + 自绘细描边、
+    // 不经 glassPanel），材质与平时整个换了一套。现在把「缩放盒 + 三个一镜到底浮层」包进同一块
+    // 背板，mini 在包装盒**外**（兄弟节点、不自采样），形变期间采这块：玻璃 / 投影 / 描边全程同一条路径。
+    // 只在形变期间录制（平时 mini 采 MgListPage 的页面背板，这里零开销）。
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (morphMiniBackdrop != null && anyMorphPageOpen) Modifier.layerBackdrop(morphMiniBackdrop) else Modifier),
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1094,77 +1115,6 @@ fun HomeScreen(
 
     } // 实时页面缩放盒（一镜到底：整页缩放 + 模糊，不冻页；morph 浮层在盒外、根 Box 内）
 
-    // ── mini 播放器：**缩放盒外**、根 Box 直接子节点（MGAide 4627-4681 HomeBottomControls 同结构）──
-    // 一镜到底时底栏在缩放盒里随整页被压走，mini 留在这里不被缩放，只靠 miniPlayerMorphOffsetY
-    // 自己往下挪 —— 「mini 留下来且下移，不是跟着底栏一起压走」（2026-12-22 用户口径）。
-    // zIndex 3f（MGAide 4655 同款）：**高于 morph 浮层（1f，MGAide 4234 同款）**，mini 盖在浮层之上
-    // 才是「留下来」；低于搜索浮层（21f）与编辑态顶栏（30f）。之前浮层给了 40f，把 mini 整个盖住了，
-    // 进详情页看不到 mini（2026-12-22 用户截图）。
-    // 大屏限宽 480dp 居中（MGAide 4656-4659 同口径）；退场与底栏同一条 dock 曲线，缩放原点在卡片下沿。
-    // 形变期间不采模糊（MGAide 4650 同款）：浮层在场时采样源会采到浮层大片透明区，
-    // mini 模糊出来是一截灰黑；此时置空让 MiniPlayer 走实色降级。
-    Box(
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .zIndex(3f)
-            .offset {
-                val morph = miniPlayerMorphOffsetY.value
-                val hidden = if (bottomBarDockedAway) 4000 else 0
-                IntOffset(0, (morph + hidden).roundToInt())
-            }
-            .dockFadeBlur(
-                progress = { glassDockProgress.coerceIn(0f, 1f) },
-                blurPx = { 50f * glassDockBlurProgress.coerceIn(0f, 1f) },
-                scale = { 1f - 0.28f * glassDockProgress.coerceIn(0f, 1f) },
-                originY = 1f,
-            ),
-    ) {
-        val railInset = com.sennagiapp.mgaide.ui.home.LocalRailContentInset.current
-        // 悬浮底栏模糊色与 MgListPage 同口径（surface@0.7 SrcOver）；无采样源时为 null
-        val miniBackdrop = if (anyMorphPageOpen) null else templateBackdrop.value
-        val miniBlurColors = if (miniBackdrop != null) BlurDefaults.blurColors(
-            blendColors = listOf(
-                BlendColorEntry(rgbGradientPageBase(MiuixTheme.colorScheme.surface).copy(alpha = 0.7f), BlurBlendMode.SrcOver)
-            ),
-            brightness = 0f,
-            contrast = 1f,
-            saturation = 1f,
-        ) else null
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = railInset)
-                .then(
-                    if (isWideUiNow) {
-                        val maxWidth = (screenWidthDp.dp - railInset - 24.dp).coerceAtLeast(320.dp)
-                        Modifier.width(minOf(480.dp, maxWidth))
-                    } else {
-                        Modifier.fillMaxWidth()
-                    }
-                )
-                .padding(bottom = if (isWideUiNow) 20.dp else miniBottom)
-                .then(if (hasMusic) miniDragGesture else Modifier),
-        ) {
-            MiniPlayer(
-                song = currentSong,
-                isPlaying = isPlaying,
-                previousTrack = previousOfCurrent,
-                nextTrack = nextOfCurrent,
-                onPreviousClick = { viewModel.playPrevious() },
-                onPlayPauseClick = { viewModel.togglePlayPause() },
-                onNextClick = { viewModel.playNext() },
-                onOpenQueue = { if (currentSong != null) queueSheetOpen.value = true },
-                onExpand = { if (hasMusic) playerSheet?.open() },
-                sheetState = playerSheet,
-                sheetCardLayer = miniCardLayer,
-                sheetContentLayer = miniContentLayer,
-                miuixBackdrop = miniBackdrop,
-                blurColors = miniBlurColors,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-
     // ── 一镜到底浮层：歌单卡 → 歌单详情页 ──
     val morphingPlaylist = playlistMorphTarget
     val morphBounds = playlistMorphBounds
@@ -1281,6 +1231,79 @@ fun HomeScreen(
             }
         }
     }
+    } // 一镜到底采样背板
+
+    // ── mini 播放器：**缩放盒外**、根 Box 直接子节点（MGAide 4627-4681 HomeBottomControls 同结构）──
+    // 一镜到底时底栏在缩放盒里随整页被压走，mini 留在这里不被缩放，只靠 miniPlayerMorphOffsetY
+    // 自己往下挪 —— 「mini 留下来且下移，不是跟着底栏一起压走」（2026-12-22 用户口径）。
+    // zIndex 3f（MGAide 4655 同款）：**高于 morph 浮层（1f，MGAide 4234 同款）**，mini 盖在浮层之上
+    // 才是「留下来」；低于搜索浮层（21f）与编辑态顶栏（30f）。之前浮层给了 40f，把 mini 整个盖住了，
+    // 进详情页看不到 mini（2026-12-22 用户截图）。
+    // 大屏限宽 480dp 居中（MGAide 4656-4659 同口径）；退场与底栏同一条 dock 曲线，缩放原点在卡片下沿。
+    // 形变期间改采「一镜到底采样背板」（缩放盒 + 浮层合成后的画面，底色铺页面渐变）：
+    // 浮层没铺满时透明区由底色兜住，不会糊成灰黑；材质 / 投影 / 描边与平时同一条 glassPanel 路径。
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .zIndex(3f)
+            .offset {
+                val morph = miniPlayerMorphOffsetY.value
+                val hidden = if (bottomBarDockedAway) 4000 else 0
+                IntOffset(0, (morph + hidden).roundToInt())
+            }
+            .dockFadeBlur(
+                progress = { glassDockProgress.coerceIn(0f, 1f) },
+                blurPx = { 50f * glassDockBlurProgress.coerceIn(0f, 1f) },
+                scale = { 1f - 0.28f * glassDockProgress.coerceIn(0f, 1f) },
+                originY = 1f,
+            ),
+    ) {
+        val railInset = com.sennagiapp.mgaide.ui.home.LocalRailContentInset.current
+        // 悬浮底栏模糊色与 MgListPage 同口径（surface@0.7 SrcOver）；无采样源时为 null
+        val miniBackdrop = if (anyMorphPageOpen) morphMiniBackdrop else templateBackdrop.value
+        val miniBlurColors = if (miniBackdrop != null) BlurDefaults.blurColors(
+            blendColors = listOf(
+                BlendColorEntry(rgbGradientPageBase(MiuixTheme.colorScheme.surface).copy(alpha = 0.7f), BlurBlendMode.SrcOver)
+            ),
+            brightness = 0f,
+            contrast = 1f,
+            saturation = 1f,
+        ) else null
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = railInset)
+                .then(
+                    if (isWideUiNow) {
+                        val maxWidth = (screenWidthDp.dp - railInset - 24.dp).coerceAtLeast(320.dp)
+                        Modifier.width(minOf(480.dp, maxWidth))
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+                )
+                .padding(bottom = if (isWideUiNow) 20.dp else miniBottom)
+                .then(if (hasMusic) miniDragGesture else Modifier),
+        ) {
+            MiniPlayer(
+                song = currentSong,
+                isPlaying = isPlaying,
+                previousTrack = previousOfCurrent,
+                nextTrack = nextOfCurrent,
+                onPreviousClick = { viewModel.playPrevious() },
+                onPlayPauseClick = { viewModel.togglePlayPause() },
+                onNextClick = { viewModel.playNext() },
+                onOpenQueue = { if (currentSong != null) queueSheetOpen.value = true },
+                onExpand = { if (hasMusic) playerSheet?.open() },
+                sheetState = playerSheet,
+                sheetCardLayer = miniCardLayer,
+                sheetContentLayer = miniContentLayer,
+                miuixBackdrop = miniBackdrop,
+                blurColors = miniBlurColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
 
     // 「我的」页：新建歌单弹窗（MGAide 同款居中弹窗，退场动画跑完才真正关闭）
     if (minePlaylistDialogOpen) {
