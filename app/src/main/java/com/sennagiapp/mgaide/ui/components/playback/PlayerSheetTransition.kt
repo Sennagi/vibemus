@@ -2204,7 +2204,6 @@ fun Modifier.recordPlayerSheetLayer(
             compositorActive = compositorActive,
             fullAtRest = state.fullAtRestState.value,
         )
-
         if (recordNow) {
             layer.record { this@drawWithContent.drawContent() }
             // 录制尺寸写进快照状态 —— 合成器的就绪判定（layeredReady）由此变得可观察。
