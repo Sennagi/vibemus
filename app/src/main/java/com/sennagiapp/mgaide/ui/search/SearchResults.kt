@@ -96,6 +96,16 @@ internal sealed interface SearchResultItem {
             hk = "藝術家 · ${artist.songs.size} 首 · ${artist.albumCount} 張專輯",
         )
     }
+
+    /**
+     * 歌词命中：和 [Song] 长得一样（同一首歌、同样可播可长按），区别只在副标题 ——
+     * 艺术家换成「搜索命中的那句歌词」，关键字用强调色标出来。
+     */
+    data class Lyric(val match: LyricMatch) : SearchResultItem {
+        override val key: String get() = "lyric_${match.item.stableKey()}"
+        override val title: String get() = match.item.title.orEmpty()
+        override val path: String get() = match.line
+    }
 }
 
 /** 一个结果板块：id + 标题 + 图标 + 图标底色 + 条目。 */
@@ -113,6 +123,7 @@ internal fun buildSearchSections(
     songs: List<MusicItem>,
     albums: List<AlbumGroup>,
     artists: List<ArtistGroup>,
+    lyricHits: List<LyricMatch> = emptyList(),
 ): List<SearchSection> {
     val q = query.trim()
     if (q.isEmpty()) return emptyList()
@@ -154,6 +165,17 @@ internal fun buildSearchSections(
                     icon = MgaideIcons.Contacts,
                     iconBg = Color(0xFFFFE0E6),
                     items = artistHits.map { SearchResultItem.Artist(it) },
+                )
+            )
+        }
+        if (lyricHits.isNotEmpty()) {
+            add(
+                SearchSection(
+                    id = "lyrics",
+                    title = tr("歌词", ja = "歌詞", en = "Lyrics", hk = "歌詞"),
+                    icon = com.sennagiapp.mgaide.ui.theme.AppIcons.Lyrics,
+                    iconBg = Color(0xFFE8F5E9),
+                    items = lyricHits.map { SearchResultItem.Lyric(it) },
                 )
             )
         }
@@ -216,12 +238,23 @@ internal fun SearchResultsContent(
                                         allSongs,
                                     ),
                                 )
+                                is SearchResultItem.Lyric -> onSongClick(
+                                    item.match.item,
+                                    appendWholeList(
+                                        section.items.filterIsInstance<SearchResultItem.Lyric>().map { it.match.item },
+                                        allSongs,
+                                    ),
+                                )
                                 is SearchResultItem.Album -> onAlbumClick(item.album)
                                 is SearchResultItem.Artist -> onArtistClick(item.artist)
                             }
                         },
                         onItemLongClick = { item ->
-                            if (item is SearchResultItem.Song) onSongLongClick(item.item)
+                            when (item) {
+                                is SearchResultItem.Song -> onSongLongClick(item.item)
+                                is SearchResultItem.Lyric -> onSongLongClick(item.match.item)
+                                else -> Unit
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -370,6 +403,17 @@ private fun SearchResultRow(
                 }
             }
         }
+        is SearchResultItem.Lyric -> {
+            // 歌词命中：与歌曲行完全同款（封面 + 歌名），副标题是命中的那句歌词
+            iconBg = Color(0xFFE3F2FD)
+            iconVector = MgaideIcons.Music
+            val localCover = rememberLocalFirstCover(item.match.item)
+            coverModel = remember(localCover) {
+                localCover?.let {
+                    ImageRequest.Builder(context).data(it).crossfade(false).size(200).build()
+                }
+            }
+        }
         is SearchResultItem.Album -> {
             iconBg = Color(0xFFF3E5F5)
             iconVector = MgaideIcons.Notes
@@ -449,12 +493,24 @@ private fun SearchResultRow(
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.9f),
                 )
                 Spacer(modifier = Modifier.height(1.dp))
-                HighlightText(
-                    text = item.path,
-                    query = query,
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
-                )
+                if (item is SearchResultItem.Lyric) {
+                    // 歌词命中：副标题是命中的那句歌词，关键字用强调色高亮。
+                    // 若关键字在句子里偏后、单行省略会把高亮截掉，就把句首让出来保证命中词可见。
+                    HighlightText(
+                        text = highlightWindow(item.match.line, query),
+                        query = query,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
+                        maxLines = 2,
+                    )
+                } else {
+                    HighlightText(
+                        text = item.path,
+                        query = query,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceContainerVariant,
+                    )
+                }
             }
         }
     }
@@ -465,7 +521,25 @@ private fun iconTintFor(bg: Color): Color = when (bg) {
     Color(0xFFE3F2FD) -> Color(0xFF1E88E5)
     Color(0xFFF3E5F5) -> Color(0xFF8E24AA)
     Color(0xFFFFE0E6) -> Color(0xFFD81B60)
+    Color(0xFFE8F5E9) -> Color(0xFF43A047)
     else -> Color(0xFF666666)
+}
+
+/**
+ * 歌词行展示窗口：保留从命中的关键字附近开始的片段，前面加「…」。
+ * 单/双行省略从左到右截断，若不裁句首，命中词在长句后半段时高亮会被省略号吃掉。
+ * 命中词在 40% 以内原样返回；否则从句首往后留一点上下文（约 6 个字符）。
+ */
+private fun highlightWindow(line: String, query: String): String {
+    if (query.isBlank()) return line
+    val lowerLine = line.lowercase()
+    val lowerQuery = query.lowercase()
+    val idx = lowerLine.indexOf(lowerQuery)
+    if (idx < 0) return line
+    val keepStart = (line.length * 0.4).toInt()
+    if (idx <= keepStart) return line
+    val start = (idx - 6).coerceAtLeast(0)
+    return "…" + line.substring(start)
 }
 
 /** 高亮文本（照抄 MGAide `HighlightText`）：命中部分用 primary + Bold。 */
@@ -476,6 +550,7 @@ private fun HighlightText(
     fontSize: TextUnit,
     color: Color,
     fontWeight: FontWeight? = null,
+    maxLines: Int = 1,
 ) {
     val highlightColor = MiuixTheme.colorScheme.primary
     val annotated = remember(text, query) {
@@ -507,7 +582,7 @@ private fun HighlightText(
         fontSize = fontSize,
         color = color,
         fontWeight = fontWeight,
-        maxLines = 1,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
     )
 }

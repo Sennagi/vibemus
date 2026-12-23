@@ -887,9 +887,18 @@ fun HomeScreen(
 
 
     // ── 玻璃搜索浮层（照抄 MGAide：整页覆盖，搜索框从状态栏落下） ──
-    // 空查询 = 搜索记录；有查询 = 歌曲 / 专辑 / 艺术家三板块结果。
-    val searchSections = remember(searchQuery, library, albums, artists) {
-        com.sennagiapp.mgaide.ui.search.buildSearchSections(searchQuery, library, albums, artists)
+    // 空查询 = 搜索记录；有查询 = 歌曲 / 专辑 / 艺术家 / 歌词四板块结果。
+    // 歌词索引：曲库变化时后台补读歌词（进程级缓存，只在输入变化时查内存）。
+    com.sennagiapp.mgaide.ui.search.rememberLyricSearchIndex(library)
+    val lyricSearchRevision = com.sennagiapp.mgaide.ui.search.lyricSearchRevision()
+    val searchSections = remember(searchQuery, library, albums, artists, lyricSearchRevision) {
+        com.sennagiapp.mgaide.ui.search.buildSearchSections(
+            query = searchQuery,
+            songs = library,
+            albums = albums,
+            artists = artists,
+            lyricHits = com.sennagiapp.mgaide.ui.search.searchLyricMatches(library, searchQuery),
+        )
     }
     com.sennagiapp.mgaide.ui.search.GlassSearchOverlay(
         expanded = searchExpanded,
