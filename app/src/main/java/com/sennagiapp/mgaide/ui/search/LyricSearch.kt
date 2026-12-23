@@ -3,7 +3,6 @@ package com.sennagiapp.mgaide.ui.search
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -31,8 +30,8 @@ internal data class LyricMatch(
  * 为什么放进程级：搜索框每输入一个字都要重新查歌词，不能每次重读文件；而首页列表/搜索浮层
  * 的 `remember` 会在离开搜索时销毁。进程级缓存 + 按 `stableKey` 失效，搜索框重新打开时命中仍在。
  *
- * 线程模型：只在 IO 线程写、主线程读。主线程读的是 `snapshot`（不可变 Map），
- * 写入后整体替换 `snapshot` 引用再 `revision++`，读侧靠 `revision` 触发重组，不会读到半成品。
+ * 线程模型：歌词读取在 IO 线程，结果回主线程写入 `index`（整体替换不可变 Map 引用）并
+ * `revision++`，读侧靠 `revision` 触发重组，不会读到半成品。
  */
 private object LyricSearchIndex {
     /** 每首歌可搜索的行（主行 + 翻译副行，副行常是中文翻译，搜中文也要命中）。 */
@@ -168,9 +167,8 @@ internal fun rememberLyricSearchIndex(songs: List<MusicItem>) {
 
 /**
  * 读一次索引修订号：调用方把它放进 `remember(...)` 的 key 里，后台补读歌词完成后
- * 搜索结果自动刷新（搜索结果与索引的可见性保持同步）。
+ * 搜索结果自动刷新（搜索结果与索引的可见性保持同步）。必须在组合里调用以订阅状态。
  */
-@Composable
 internal fun lyricSearchRevision(): Int = LyricSearchIndex.revision
 
 /** 搜索歌词：返回命中歌曲与命中的那句歌词，按曲库顺序。 */
